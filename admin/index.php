@@ -4,6 +4,7 @@
 // each with its own image, title, description, order, schedule and click count.
 require_once __DIR__ . '/../app/bootstrap.php';
 $currentUser = require_login();
+$isAdmin = $currentUser['role'] === 'admin';
 $pdo = db();
 $TP = t('pages');
 $TI = t('items');
@@ -13,11 +14,29 @@ $action = (string) ($_GET['action'] ?? 'list');
 $pageId = (int) ($_GET['id'] ?? 0);
 $itemId = (int) ($_GET['item'] ?? 0);
 
+/** A page the signed-in user may edit: their own, or any page for the admin. */
 function links_find_page(PDO $pdo, $id)
 {
-    $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE id = ?");
-    $stmt->execute([(int) $id]);
+    global $currentUser, $isAdmin;
+    if ($isAdmin) {
+        $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE id = ?");
+        $stmt->execute([(int) $id]);
+    } else {
+        $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE id = ? AND user_id = ?");
+        $stmt->execute([(int) $id, (int) $currentUser['id']]);
+    }
     return $stmt->fetch() ?: null;
+}
+
+/** Pages this user owns, and whether they may create another one. */
+function links_page_quota(PDO $pdo)
+{
+    global $currentUser, $isAdmin;
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM " . t('pages') . " WHERE user_id = ?");
+    $stmt->execute([(int) $currentUser['id']]);
+    $count = (int) $stmt->fetchColumn();
+    $max = (int) setting('max_pages');
+    return [$count, $max, $isAdmin || $max <= 0 || $count < $max];
 }
 
 function links_find_item(PDO $pdo, $pageId, $itemId)
@@ -68,9 +87,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $accent = link_accent($_POST['accent'] ?? '');
         $showShare = isset($_POST['show_share']) ? 1 : 0;
         $showBranding = isset($_POST['show_branding']) ? 1 : 0;
+        if (!$isAdmin && setting('users_can_hide_branding') !== '1') {
+            $showBranding = 1;
+        }
         $isActive = isset($_POST['is_active']) ? 1 : 0;
 
         $error = '';
+        if (!$existing && !links_page_quota($pdo)[2]) {
+            flash_error('You have reached the limit of ' . (int) setting('max_pages') . ' pages on this site.');
+            links_redirect('index.php');
+        }
+        if ($pageId > 0 && !$existing) {
+            links_redirect('index.php');
+        }
         if ($title === '') {
             $error = 'Please enter a page name.';
         } elseif (!link_slug_valid($slug) || link_slug_reserved($slug)) {
@@ -97,8 +126,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("UPDATE $TP SET slug=?, title=?, bio=?, avatar=?, cover=?, theme=?, accent=?, button_shape=?, show_share=?, show_branding=?, is_active=? WHERE id=?")
                 ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive, $pageId]);
         } else {
-            $pdo->prepare("INSERT INTO $TP (slug, title, bio, avatar, cover, theme, accent, button_shape, show_share, show_branding, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive]);
+            $pdo->prepare("INSERT INTO $TP (user_id, slug, title, bio, avatar, cover, theme, accent, button_shape, show_share, show_branding, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([(int) $currentUser['id'], $slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive]);
             $pageId = (int) $pdo->lastInsertId();
         }
         links_redirect('index.php?action=page&id=' . $pageId . '&msg=saved');
@@ -110,19 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($op === 'delete_page') {
-        $images = $pdo->prepare("SELECT image FROM $TI WHERE page_id = ?");
-        $images->execute([$pageId]);
-        foreach ($images->fetchAll(PDO::FETCH_COLUMN) as $img) {
-            delete_upload((string) $img);
-        }
-        delete_upload((string) $page['avatar']);
-        delete_upload((string) $page['cover']);
-        $pdo->prepare("DELETE FROM $TE WHERE page_id = ?")->execute([$pageId]);
-        $pdo->prepare("DELETE FROM $TI WHERE page_id = ?")->execute([$pageId]);
-        $pdo->prepare("DELETE FROM $TP WHERE id = ?")->execute([$pageId]);
-        if (setting('home_page') === $page['slug']) {
-            setting_save('home_page', '');
-        }
+        link_delete_page($page);
         links_redirect('index.php?msg=deleted');
     }
 
@@ -220,7 +237,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
  * ------------------------------------------------------------------------ */
 
 $page = $pageId > 0 ? links_find_page($pdo, $pageId) : null;
-if (in_array($action, ['item', 'stats'], true) && !$page) {
+if ((in_array($action, ['item', 'stats'], true) || ($action === 'page' && $pageId > 0)) && !$page) {
     links_redirect('index.php');
 }
 $item = ($action === 'item' && $itemId > 0) ? links_find_item($pdo, $pageId, $itemId) : null;
@@ -234,14 +251,19 @@ $messages = [
 ];
 
 if ($action === 'list') {
-    $pages = $pdo->query("
-        SELECT p.*,
+    $pagesSql = "
+        SELECT p.*, u.email AS owner_email, u.username AS owner_name,
                (SELECT COUNT(*) FROM $TI i WHERE i.page_id = p.id AND i.style <> 'header') AS link_count,
                (SELECT COUNT(*) FROM $TE v WHERE v.page_id = p.id AND v.event = 'view' AND v.created_at > NOW() - INTERVAL 30 DAY) AS views_30,
                (SELECT COUNT(*) FROM $TE c WHERE c.page_id = p.id AND c.event = 'click' AND c.created_at > NOW() - INTERVAL 30 DAY) AS clicks_30
         FROM $TP p
-        ORDER BY p.id DESC
-    ")->fetchAll();
+        LEFT JOIN " . t('users') . " u ON u.id = p.user_id
+        " . ($isAdmin && ($_GET['mine'] ?? '') !== '1'
+            ? (isset($_GET['owner']) ? 'WHERE p.user_id = ' . (int) $_GET['owner'] : '')
+            : 'WHERE p.user_id = ' . (int) $currentUser['id']) . "
+        ORDER BY p.id DESC";
+    $pages = $pdo->query($pagesSql)->fetchAll();
+    $quota = links_page_quota($pdo);
 }
 
 if ($action === 'page' && $page) {
@@ -331,8 +353,18 @@ $styles = link_item_styles();
 
         <div class="admin-card">
             <div class="admin-card-header">
-                <h3>Link Pages</h3>
-                <a href="index.php?action=page" class="btn btn-primary">+ New Link Page</a>
+                <h3><?php echo $isAdmin && ($_GET['mine'] ?? '') !== '1' ? 'All link pages' : 'My link pages'; ?></h3>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <?php if ($isAdmin): ?>
+                        <a href="index.php" class="btn btn-outline-sm">All</a>
+                        <a href="index.php?mine=1" class="btn btn-outline-sm">Mine</a>
+                    <?php endif; ?>
+                    <?php if ($quota[2]): ?>
+                        <a href="index.php?action=page" class="btn btn-primary">+ New Link Page</a>
+                    <?php else: ?>
+                        <span class="lp-muted">Page limit reached (<?php echo (int) $quota[1]; ?>)</span>
+                    <?php endif; ?>
+                </div>
             </div>
             <p class="lp-muted" style="padding:0 24px;">
                 One short link that opens a page with all your links: WhatsApp, website, Instagram, catalogues, offers and more.
@@ -347,6 +379,7 @@ $styles = link_item_styles();
                     <thead>
                         <tr>
                             <th>Page</th>
+                            <?php if ($isAdmin): ?><th>Owner</th><?php endif; ?>
                             <th>Short link</th>
                             <th>Links</th>
                             <th>Views (30 days)</th>
@@ -359,6 +392,7 @@ $styles = link_item_styles();
                         <?php foreach ($pages as $p): ?>
                             <tr>
                                 <td><strong><?php echo e($p['title']); ?></strong><?php if (setting('home_page') === $p['slug']): ?> <span class="badge">Home page</span><?php endif; ?></td>
+                                <?php if ($isAdmin): ?><td class="lp-muted"><?php echo e($p['owner_email'] ?: ($p['owner_name'] ?: '—')); ?></td><?php endif; ?>
                                 <td><a href="<?php echo e(link_page_url($p['slug'])); ?>" target="_blank" rel="noopener" class="link-btn">/<?php echo e($p['slug']); ?> ↗</a></td>
                                 <td><?php echo (int) $p['link_count']; ?></td>
                                 <td><?php echo (int) $p['views_30']; ?></td>
@@ -446,7 +480,9 @@ $styles = link_item_styles();
                 <div class="field" style="display:flex; gap:24px; flex-wrap:wrap;">
                     <label><input type="checkbox" name="is_active" value="1" <?php echo ($page['is_active'] ?? 1) ? 'checked' : ''; ?>> Page is live</label>
                     <label><input type="checkbox" name="show_share" value="1" <?php echo ($page['show_share'] ?? 1) ? 'checked' : ''; ?>> Show share button</label>
+                    <?php if ($isAdmin || setting('users_can_hide_branding') === '1'): ?>
                     <label><input type="checkbox" name="show_branding" value="1" <?php echo ($page['show_branding'] ?? 1) ? 'checked' : ''; ?>> Show the footer credit (Settings)</label>
+                    <?php endif; ?>
                 </div>
 
                 <button type="submit" class="btn btn-primary" style="margin-top:12px;"><?php echo $page ? 'Save Page' : 'Create Page and Add Links →'; ?></button>

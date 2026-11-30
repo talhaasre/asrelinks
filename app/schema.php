@@ -3,7 +3,7 @@
 // Creates and upgrades the database tables. Safe to run more than once:
 // install.php runs it, and the admin runs it after an upgrade.
 
-define('LP_SCHEMA_VERSION', 1);
+define('LP_SCHEMA_VERSION', 2);
 
 function lp_migrate(PDO $pdo, $prefix)
 {
@@ -79,6 +79,67 @@ function lp_migrate(PDO $pdo, $prefix)
         INDEX idx_ip_time (ip, created_at)
     ) $engine");
 
+    // v2: accounts for many users. Each page belongs to a user; the first
+    // user (the one the installer made) becomes the super-admin.
+    lp_add_columns($pdo, "{$p}users", [
+        'email' => "VARCHAR(190) NULL",
+        'role' => "VARCHAR(10) NOT NULL DEFAULT 'user'",
+        'status' => "VARCHAR(10) NOT NULL DEFAULT 'active'",
+        'email_verified_at' => "DATETIME NULL",
+        'verify_token' => "CHAR(64) NULL",
+        'reset_token' => "CHAR(64) NULL",
+        'reset_expires' => "DATETIME NULL",
+        'last_login_at' => "DATETIME NULL",
+    ]);
+    lp_add_index($pdo, "{$p}users", 'uniq_email', "UNIQUE KEY uniq_email (email)");
+    lp_add_columns($pdo, "{$p}pages", ['user_id' => "INT NULL"]);
+    lp_add_index($pdo, "{$p}pages", 'idx_user', "INDEX idx_user (user_id)");
+
+    $first = (int) $pdo->query("SELECT MIN(id) FROM {$p}users")->fetchColumn();
+    if ($first > 0) {
+        $hasAdmin = (int) $pdo->query("SELECT COUNT(*) FROM {$p}users WHERE role = 'admin'")->fetchColumn();
+        if (!$hasAdmin) {
+            $pdo->prepare("UPDATE {$p}users SET role = 'admin', email_verified_at = COALESCE(email_verified_at, NOW()) WHERE id = ?")->execute([$first]);
+        }
+        $pdo->prepare("UPDATE {$p}pages SET user_id = ? WHERE user_id IS NULL")->execute([$first]);
+    }
+
+    $pdo->exec("CREATE TABLE IF NOT EXISTS {$p}throttle (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        action VARCHAR(20) NOT NULL,
+        ip VARCHAR(45) NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_action_ip_time (action, ip, created_at)
+    ) $engine");
+
     $pdo->prepare("INSERT INTO {$p}settings (name, value) VALUES ('schema_version', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)")
         ->execute([(string) LP_SCHEMA_VERSION]);
+}
+
+function lp_add_columns(PDO $pdo, $table, array $columns)
+{
+    $have = $pdo->query("SHOW COLUMNS FROM $table")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($columns as $name => $definition) {
+        if (!in_array($name, $have, true)) {
+            $pdo->exec("ALTER TABLE $table ADD COLUMN $name $definition");
+        }
+    }
+}
+
+function lp_add_index(PDO $pdo, $table, $name, $definition)
+{
+    $have = $pdo->query("SHOW INDEX FROM $table")->fetchAll(PDO::FETCH_COLUMN, 2);
+    if (!in_array($name, $have, true)) {
+        $pdo->exec("ALTER TABLE $table ADD $definition");
+    }
+}
+
+/** Runs pending upgrades after new files were uploaded over an older version. */
+function lp_upgrade_if_needed()
+{
+    if ((int) setting('schema_version') < LP_SCHEMA_VERSION) {
+        lp_migrate(db(), lp_config()['table_prefix']);
+        return true;
+    }
+    return false;
 }

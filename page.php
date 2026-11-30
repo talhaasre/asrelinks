@@ -17,12 +17,19 @@ if (!lp_installed()) {
     exit;
 }
 
+require_once __DIR__ . '/app/schema.php';
+lp_upgrade_if_needed();
 $pdo = db();
 $slug = strtolower((string) ($lpSlug ?? $_GET['s'] ?? ''));
 $page = null;
 if (link_slug_valid($slug)) {
-    $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE slug = ? AND is_active = 1");
-    $stmt->execute([$slug]);
+    // Pages of blocked accounts, and of accounts that still have to confirm
+    // their email, stay offline.
+    $stmt = $pdo->prepare("SELECT p.* FROM " . t('pages') . " p
+        JOIN " . t('users') . " u ON u.id = p.user_id
+        WHERE p.slug = ? AND p.is_active = 1 AND u.status = 'active'
+          AND (u.role = 'admin' OR u.email_verified_at IS NOT NULL OR ? = '0')");
+    $stmt->execute([$slug, setting('require_verification')]);
     $page = $stmt->fetch() ?: null;
 }
 

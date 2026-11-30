@@ -78,6 +78,8 @@ $form = [
     'site_name' => 'AsreLinks',
     'timezone' => $finishOnly && lp_config()['timezone'] !== '' ? lp_config()['timezone'] : date_default_timezone_get(),
     'admin_user' => 'admin',
+    'admin_email' => '',
+    'allow_signup' => '',
 ];
 $errors = [];
 $done = false;
@@ -118,6 +120,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $ready) {
     if (!in_array($form['timezone'], timezone_identifiers_list(), true)) {
         $errors[] = 'Pick a time zone from the list.';
     }
+    $form['admin_email'] = strtolower($form['admin_email']);
+    if (!valid_email($form['admin_email'])) {
+        $errors[] = 'Enter a valid admin email (used for password resets and test emails).';
+    }
     if (!preg_match('/^[A-Za-z0-9_.@-]{3,50}$/', $form['admin_user'])) {
         $errors[] = 'The admin username needs 3 to 50 letters, numbers or . _ @ -';
     }
@@ -156,10 +162,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $ready) {
             $exists->execute([$form['admin_user']]);
             $hash = password_hash($adminPass, PASSWORD_DEFAULT);
             if ($exists->fetchColumn()) {
-                $pdo->prepare("UPDATE {$p}users SET password = ? WHERE username = ?")->execute([$hash, $form['admin_user']]);
+                $pdo->prepare("UPDATE {$p}users SET password = ?, email = ?, role = 'admin', status = 'active', email_verified_at = NOW() WHERE username = ?")
+                    ->execute([$hash, $form['admin_email'], $form['admin_user']]);
             } else {
-                $pdo->prepare("INSERT INTO {$p}users (username, password) VALUES (?, ?)")->execute([$form['admin_user'], $hash]);
+                $pdo->prepare("INSERT INTO {$p}users (username, email, password, role, status, email_verified_at) VALUES (?, ?, ?, 'admin', 'active', NOW())")
+                    ->execute([$form['admin_user'], $form['admin_email'], $hash]);
             }
+            $pdo->prepare("INSERT INTO {$p}settings (name, value) VALUES ('allow_signup', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)")
+                ->execute([$form['allow_signup'] === '1' ? '1' : '0']);
             $pdo->prepare("INSERT INTO {$p}settings (name, value) VALUES ('site_name', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)")
                 ->execute([mb_substr($form['site_name'] !== '' ? $form['site_name'] : 'AsreLinks', 0, 80)]);
 
@@ -276,11 +286,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $ready) {
 
             <?php endif; ?>
             <h2><?php echo $finishOnly ? 'Admin account' : '4. Admin account'; ?></h2>
-            <label>Username<input name="admin_user" value="<?php echo e($form['admin_user']); ?>" required autocomplete="off"></label>
+            <div class="row">
+                <label>Username<input name="admin_user" value="<?php echo e($form['admin_user']); ?>" required autocomplete="off"></label>
+                <label>Email<input type="email" name="admin_email" value="<?php echo e($form['admin_email']); ?>" required autocomplete="off"></label>
+            </div>
             <div class="row">
                 <label>Password<input type="password" name="admin_pass" minlength="10" required autocomplete="new-password"></label>
                 <label>Password again<input type="password" name="admin_pass2" minlength="10" required autocomplete="new-password"></label>
             </div>
+
+            <h2><?php echo $finishOnly ? 'Who can use it' : '5. Who can use it'; ?></h2>
+            <label class="check"><input type="checkbox" name="allow_signup" value="1" <?php echo $form['allow_signup'] === '1' ? 'checked' : ''; ?>>
+                Let visitors sign up and make their own link pages
+                <small>Leave off if only you will make pages. You can change this later in Settings.</small></label>
 
             <?php if (!$finishOnly): ?>
             <p class="muted">The config file will be saved to <code><?php echo e($configFile); ?></code><?php echo $isPrivate ? ', outside the web root.' : ', which .htaccess blocks from the web.'; ?></p>

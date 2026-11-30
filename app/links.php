@@ -256,3 +256,34 @@ function link_icon_label($name)
     ];
     return $labels[$name] ?? 'Link';
 }
+
+/** Delete a page with its links, uploaded images and stats. */
+function link_delete_page(array $page)
+{
+    $pdo = db();
+    $images = $pdo->prepare("SELECT image FROM " . t('items') . " WHERE page_id = ?");
+    $images->execute([(int) $page['id']]);
+    foreach ($images->fetchAll(PDO::FETCH_COLUMN) as $img) {
+        delete_upload((string) $img);
+    }
+    delete_upload((string) $page['avatar']);
+    delete_upload((string) $page['cover']);
+    $pdo->prepare("DELETE FROM " . t('events') . " WHERE page_id = ?")->execute([(int) $page['id']]);
+    $pdo->prepare("DELETE FROM " . t('items') . " WHERE page_id = ?")->execute([(int) $page['id']]);
+    $pdo->prepare("DELETE FROM " . t('pages') . " WHERE id = ?")->execute([(int) $page['id']]);
+    if (setting('home_page') === $page['slug']) {
+        setting_save('home_page', '');
+    }
+}
+
+/** Delete a user account and everything it owns. */
+function delete_user_and_pages($userId)
+{
+    $pdo = db();
+    $pages = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE user_id = ?");
+    $pages->execute([(int) $userId]);
+    foreach ($pages->fetchAll() as $page) {
+        link_delete_page($page);
+    }
+    $pdo->prepare("DELETE FROM " . t('users') . " WHERE id = ?")->execute([(int) $userId]);
+}
