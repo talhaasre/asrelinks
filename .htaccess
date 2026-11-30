@@ -1,0 +1,40 @@
+# AsreLinks — Apache / LiteSpeed rules (Hostinger, cPanel and most shared hosts)
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Never serve app code, config, uploads or docs sources directly.
+    # Uploaded images are delivered only through media.php.
+    RewriteRule ^(app|config|storage)(/|$) - [F,L]
+
+    # Block dotfiles (.git, .env ...) except .well-known (SSL renewal), and backup/sample/SQL files
+    RewriteRule (^|/)\.(?!well-known/) - [F,L]
+    RewriteRule \.(bak|old|orig|sql|log|ini|sh|dist|sample\.php)$ - [F,L,NC]
+    RewriteRule ^dev-router\.php$ - [F,L]
+
+    # Short links: /<slug> shows the page, /<slug>/go/<id> counts a click
+    # and redirects to that link (see page.php). Real files and folders
+    # (admin/, assets/, install.php ...) are served as usual.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^([a-z0-9][a-z0-9-]*[a-z0-9])/?$ page.php?s=$1 [L,NC,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^([a-z0-9][a-z0-9-]*[a-z0-9])/go/([0-9]+)/?$ page.php?s=$1&go=$2 [L,NC]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css application/javascript application/json image/svg+xml
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+</IfModule>
