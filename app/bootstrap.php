@@ -9,9 +9,23 @@ if (defined('LP_ROOT')) {
 
 define('LP_VERSION', '1.1.0');
 define('LP_ROOT', dirname(__DIR__));
-// On shared hosting the web root is usually public_html. A "private" folder
-// next to it is not reachable from the web, so config and uploads go there.
-define('LP_PRIVATE_DIR', dirname(LP_ROOT) . '/private');
+// Config and uploads live in a "private" folder that the web server never
+// serves, so they survive updates and can't be downloaded. On shared hosting
+// it sits next to public_html, even when the app is in a subfolder or a
+// subdomain folder such as public_html/links:
+//   /home/u123/domains/example.com/public_html/links  ->  /home/u123/domains/example.com/private
+define('LP_PRIVATE_DIR', lp_private_dir(LP_ROOT));
+
+function lp_private_dir($root)
+{
+    $parts = explode('/', str_replace('\\', '/', $root));
+    foreach ($parts as $i => $part) {
+        if (in_array(strtolower($part), ['public_html', 'www', 'htdocs', 'httpdocs', 'html', 'web', 'wwwroot'], true) && $i > 0) {
+            return implode('/', array_slice($parts, 0, $i)) . '/private';
+        }
+    }
+    return dirname($root) . '/private';
+}
 
 /** Places the config file may live, most private first. */
 function lp_config_candidates()

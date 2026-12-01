@@ -63,17 +63,18 @@ Run the installer right after uploading, because until it has run, anyone who op
 
 ### Where your config and images are stored
 
-When the folder above your web root is writable (for example, the folder that holds `public_html`), the installer puts the config file and uploaded images in a `private` folder there, where they can never be downloaded:
+The installer keeps the config file and every uploaded image in a `private` folder **next to `public_html`**, never inside it. They can't be downloaded from the web, and uploading a new version of AsreLinks over the old files never touches them. This works for a main domain, a subfolder and a subdomain folder:
 
 ```
 domains/yourdomain.com/
-├── private/
+├── private/                    <- outside the web root
 │   ├── asrelinks-config.php
-│   └── asrelinks-uploads/
-└── public_html/        <- AsreLinks
+│   └── asrelinks-uploads/      <- every uploaded image
+└── public_html/
+    └── links/                  <- AsreLinks (e.g. links.yourdomain.com)
 ```
 
-Otherwise it uses `config/config.php` and `storage/uploads/` inside the app, which `.htaccess` blocks from the web.
+The file names start with `asrelinks-`, so they can share a `private` folder that another app already uses. Only if the host doesn't let PHP write there does the installer fall back to `config/config.php` and `storage/uploads/` inside the app (both blocked by `.htaccess`); in that case keep those two when you upgrade.
 
 ## Running it as a service for other people
 
