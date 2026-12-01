@@ -25,11 +25,16 @@ $page = null;
 if (link_slug_valid($slug)) {
     // Pages of blocked accounts, and of accounts that still have to confirm
     // their email, stay offline.
+    // The verification rule is decided in PHP, not by comparing a bound value
+    // with a literal in SQL: on some MySQL setups (Hostinger) those two get
+    // different collations and the query fails with "Illegal mix of collations".
+    $verified = setting('require_verification') === '0'
+        ? ''
+        : " AND (u.role = 'admin' OR u.email_verified_at IS NOT NULL)";
     $stmt = $pdo->prepare("SELECT p.* FROM " . t('pages') . " p
         JOIN " . t('users') . " u ON u.id = p.user_id
-        WHERE p.slug = ? AND p.is_active = 1 AND u.status = 'active'
-          AND (u.role = 'admin' OR u.email_verified_at IS NOT NULL OR ? = '0')");
-    $stmt->execute([$slug, setting('require_verification')]);
+        WHERE p.slug = ? AND p.is_active = 1 AND u.status = 'active'" . $verified);
+    $stmt->execute([$slug]);
     $page = $stmt->fetch() ?: null;
 }
 

@@ -7,7 +7,7 @@ if (defined('LP_ROOT')) {
     return;
 }
 
-define('LP_VERSION', '1.1.0');
+define('LP_VERSION', '1.1.1');
 define('LP_ROOT', dirname(__DIR__));
 // Config and uploads live in a "private" folder that the web server never
 // serves, so they survive updates and can't be downloaded. On shared hosting
@@ -125,6 +125,13 @@ function db()
     } catch (PDOException $e) {
         error_log('AsreLinks: database connection failed: ' . $e->getMessage());
         lp_fail('The database is not reachable right now. Please try again in a minute.');
+    }
+    // Use the same collation as the tables, so text sent from PHP compares
+    // cleanly with stored text even when the server default differs.
+    try {
+        $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
+    } catch (PDOException $e) {
+        // Very old servers: keep the connection's default.
     }
     // Keep PHP and MySQL on the same clock so schedules and stats line up.
     $offset = (new DateTime())->format('P');
