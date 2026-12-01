@@ -7,7 +7,7 @@ if (defined('LP_ROOT')) {
     return;
 }
 
-define('LP_VERSION', '1.0.0');
+define('LP_VERSION', '1.1.0');
 define('LP_ROOT', dirname(__DIR__));
 // On shared hosting the web root is usually public_html. A "private" folder
 // next to it is not reachable from the web, so config and uploads go there.

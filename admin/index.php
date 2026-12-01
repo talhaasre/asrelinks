@@ -4,6 +4,7 @@
 // each with its own image, title, description, order, schedule and click count.
 require_once __DIR__ . '/../app/bootstrap.php';
 $currentUser = require_login();
+$isAdmin = $currentUser['role'] === 'admin';
 $pdo = db();
 $TP = t('pages');
 $TI = t('items');
@@ -13,11 +14,29 @@ $action = (string) ($_GET['action'] ?? 'list');
 $pageId = (int) ($_GET['id'] ?? 0);
 $itemId = (int) ($_GET['item'] ?? 0);
 
+/** A page the signed-in user may edit: their own, or any page for the admin. */
 function links_find_page(PDO $pdo, $id)
 {
-    $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE id = ?");
-    $stmt->execute([(int) $id]);
+    global $currentUser, $isAdmin;
+    if ($isAdmin) {
+        $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE id = ?");
+        $stmt->execute([(int) $id]);
+    } else {
+        $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE id = ? AND user_id = ?");
+        $stmt->execute([(int) $id, (int) $currentUser['id']]);
+    }
     return $stmt->fetch() ?: null;
+}
+
+/** Pages this user owns, and whether they may create another one. */
+function links_page_quota(PDO $pdo)
+{
+    global $currentUser, $isAdmin;
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM " . t('pages') . " WHERE user_id = ?");
+    $stmt->execute([(int) $currentUser['id']]);
+    $count = (int) $stmt->fetchColumn();
+    $max = (int) setting('max_pages');
+    return [$count, $max, $isAdmin || $max <= 0 || $count < $max];
 }
 
 function links_find_item(PDO $pdo, $pageId, $itemId)
@@ -66,11 +85,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $theme = array_key_exists($_POST['theme'] ?? '', link_themes()) ? $_POST['theme'] : 'dark';
         $shape = array_key_exists($_POST['button_shape'] ?? '', link_button_shapes()) ? $_POST['button_shape'] : 'rounded';
         $accent = link_accent($_POST['accent'] ?? '');
+        $iconStyle = array_key_exists($_POST['icon_style'] ?? '', link_icon_styles()) ? $_POST['icon_style'] : 'brand';
         $showShare = isset($_POST['show_share']) ? 1 : 0;
         $showBranding = isset($_POST['show_branding']) ? 1 : 0;
+        if (!$isAdmin && setting('users_can_hide_branding') !== '1') {
+            $showBranding = 1;
+        }
         $isActive = isset($_POST['is_active']) ? 1 : 0;
 
         $error = '';
+        if (!$existing && !links_page_quota($pdo)[2]) {
+            flash_error('You have reached the limit of ' . (int) setting('max_pages') . ' pages on this site.');
+            links_redirect('index.php');
+        }
+        if ($pageId > 0 && !$existing) {
+            links_redirect('index.php');
+        }
         if ($title === '') {
             $error = 'Please enter a page name.';
         } elseif (!link_slug_valid($slug) || link_slug_reserved($slug)) {
@@ -87,18 +117,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             links_redirect('index.php?action=page' . ($pageId ? '&id=' . $pageId : ''));
         }
 
-        $avatar = replace_upload('avatar', 'pages', $existing['avatar'] ?? '');
-        $cover = replace_upload('cover', 'pages', $existing['cover'] ?? '');
+        $avatar = replace_upload('avatar', 'pages', $existing['avatar'] ?? '', 400, 400);
+        $cover = replace_upload('cover', 'pages', $existing['cover'] ?? '', 1600, 900);
 
         if ($existing && $existing['slug'] !== $slug && setting('home_page') === $existing['slug']) {
             setting_save('home_page', $slug);
         }
         if ($existing) {
-            $pdo->prepare("UPDATE $TP SET slug=?, title=?, bio=?, avatar=?, cover=?, theme=?, accent=?, button_shape=?, show_share=?, show_branding=?, is_active=? WHERE id=?")
-                ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive, $pageId]);
+            $pdo->prepare("UPDATE $TP SET slug=?, title=?, bio=?, avatar=?, cover=?, theme=?, accent=?, button_shape=?, icon_style=?, show_share=?, show_branding=?, is_active=? WHERE id=?")
+                ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $iconStyle, $showShare, $showBranding, $isActive, $pageId]);
         } else {
-            $pdo->prepare("INSERT INTO $TP (slug, title, bio, avatar, cover, theme, accent, button_shape, show_share, show_branding, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive]);
+            $pdo->prepare("INSERT INTO $TP (user_id, slug, title, bio, avatar, cover, theme, accent, button_shape, icon_style, show_share, show_branding, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([(int) $currentUser['id'], $slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $iconStyle, $showShare, $showBranding, $isActive]);
             $pageId = (int) $pdo->lastInsertId();
         }
         links_redirect('index.php?action=page&id=' . $pageId . '&msg=saved');
@@ -110,19 +140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($op === 'delete_page') {
-        $images = $pdo->prepare("SELECT image FROM $TI WHERE page_id = ?");
-        $images->execute([$pageId]);
-        foreach ($images->fetchAll(PDO::FETCH_COLUMN) as $img) {
-            delete_upload((string) $img);
-        }
-        delete_upload((string) $page['avatar']);
-        delete_upload((string) $page['cover']);
-        $pdo->prepare("DELETE FROM $TE WHERE page_id = ?")->execute([$pageId]);
-        $pdo->prepare("DELETE FROM $TI WHERE page_id = ?")->execute([$pageId]);
-        $pdo->prepare("DELETE FROM $TP WHERE id = ?")->execute([$pageId]);
-        if (setting('home_page') === $page['slug']) {
-            setting_save('home_page', '');
-        }
+        link_delete_page($page);
         links_redirect('index.php?msg=deleted');
     }
 
@@ -159,7 +177,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             links_redirect($back);
         }
 
-        $image = $style === 'header' || $style === 'social' ? (string) ($item['image'] ?? '') : replace_upload('image', 'items', $item['image'] ?? '');
+        $image = $style === 'header' || $style === 'social' ? (string) ($item['image'] ?? '') : replace_upload('image', 'items', $item['image'] ?? '', $style === 'card' ? 1200 : 400, $style === 'card' ? 1200 : 400);
 
         if ($item) {
             $pdo->prepare("UPDATE $TI SET style=?, title=?, description=?, url=?, image=?, highlight=?, is_active=?, starts_at=?, ends_at=? WHERE id=? AND page_id=?")
@@ -220,7 +238,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
  * ------------------------------------------------------------------------ */
 
 $page = $pageId > 0 ? links_find_page($pdo, $pageId) : null;
-if (in_array($action, ['item', 'stats'], true) && !$page) {
+if ((in_array($action, ['item', 'stats'], true) || ($action === 'page' && $pageId > 0)) && !$page) {
     links_redirect('index.php');
 }
 $item = ($action === 'item' && $itemId > 0) ? links_find_item($pdo, $pageId, $itemId) : null;
@@ -234,14 +252,19 @@ $messages = [
 ];
 
 if ($action === 'list') {
-    $pages = $pdo->query("
-        SELECT p.*,
+    $pagesSql = "
+        SELECT p.*, u.email AS owner_email, u.username AS owner_name,
                (SELECT COUNT(*) FROM $TI i WHERE i.page_id = p.id AND i.style <> 'header') AS link_count,
                (SELECT COUNT(*) FROM $TE v WHERE v.page_id = p.id AND v.event = 'view' AND v.created_at > NOW() - INTERVAL 30 DAY) AS views_30,
                (SELECT COUNT(*) FROM $TE c WHERE c.page_id = p.id AND c.event = 'click' AND c.created_at > NOW() - INTERVAL 30 DAY) AS clicks_30
         FROM $TP p
-        ORDER BY p.id DESC
-    ")->fetchAll();
+        LEFT JOIN " . t('users') . " u ON u.id = p.user_id
+        " . ($isAdmin && ($_GET['mine'] ?? '') !== '1'
+            ? (isset($_GET['owner']) ? 'WHERE p.user_id = ' . (int) $_GET['owner'] : '')
+            : 'WHERE p.user_id = ' . (int) $currentUser['id']) . "
+        ORDER BY p.id DESC";
+    $pages = $pdo->query($pagesSql)->fetchAll();
+    $quota = links_page_quota($pdo);
 }
 
 if ($action === 'page' && $page) {
@@ -331,8 +354,18 @@ $styles = link_item_styles();
 
         <div class="admin-card">
             <div class="admin-card-header">
-                <h3>Link Pages</h3>
-                <a href="index.php?action=page" class="btn btn-primary">+ New Link Page</a>
+                <h3><?php echo $isAdmin && ($_GET['mine'] ?? '') !== '1' ? 'All link pages' : 'My link pages'; ?></h3>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <?php if ($isAdmin): ?>
+                        <a href="index.php" class="btn btn-outline-sm">All</a>
+                        <a href="index.php?mine=1" class="btn btn-outline-sm">Mine</a>
+                    <?php endif; ?>
+                    <?php if ($quota[2]): ?>
+                        <a href="index.php?action=page" class="btn btn-primary">+ New Link Page</a>
+                    <?php else: ?>
+                        <span class="lp-muted">Page limit reached (<?php echo (int) $quota[1]; ?>)</span>
+                    <?php endif; ?>
+                </div>
             </div>
             <p class="lp-muted" style="padding:0 24px;">
                 One short link that opens a page with all your links: WhatsApp, website, Instagram, catalogues, offers and more.
@@ -347,6 +380,7 @@ $styles = link_item_styles();
                     <thead>
                         <tr>
                             <th>Page</th>
+                            <?php if ($isAdmin): ?><th>Owner</th><?php endif; ?>
                             <th>Short link</th>
                             <th>Links</th>
                             <th>Views (30 days)</th>
@@ -359,6 +393,7 @@ $styles = link_item_styles();
                         <?php foreach ($pages as $p): ?>
                             <tr>
                                 <td><strong><?php echo e($p['title']); ?></strong><?php if (setting('home_page') === $p['slug']): ?> <span class="badge">Home page</span><?php endif; ?></td>
+                                <?php if ($isAdmin): ?><td class="lp-muted"><?php echo e($p['owner_email'] ?: ($p['owner_name'] ?: '—')); ?></td><?php endif; ?>
                                 <td><a href="<?php echo e(link_page_url($p['slug'])); ?>" target="_blank" rel="noopener" class="link-btn">/<?php echo e($p['slug']); ?> ↗</a></td>
                                 <td><?php echo (int) $p['link_count']; ?></td>
                                 <td><?php echo (int) $p['views_30']; ?></td>
@@ -441,12 +476,22 @@ $styles = link_item_styles();
                             <?php endforeach; ?>
                         </select>
                     </div>
+                    <div class="field">
+                        <label>App icons</label>
+                        <select name="icon_style">
+                            <?php foreach (link_icon_styles() as $k => $label): ?>
+                                <option value="<?php echo e($k); ?>" <?php echo ($page['icon_style'] ?? 'brand') === $k ? 'selected' : ''; ?>><?php echo e($label); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                 </div>
 
                 <div class="field" style="display:flex; gap:24px; flex-wrap:wrap;">
                     <label><input type="checkbox" name="is_active" value="1" <?php echo ($page['is_active'] ?? 1) ? 'checked' : ''; ?>> Page is live</label>
                     <label><input type="checkbox" name="show_share" value="1" <?php echo ($page['show_share'] ?? 1) ? 'checked' : ''; ?>> Show share button</label>
+                    <?php if ($isAdmin || setting('users_can_hide_branding') === '1'): ?>
                     <label><input type="checkbox" name="show_branding" value="1" <?php echo ($page['show_branding'] ?? 1) ? 'checked' : ''; ?>> Show the footer credit (Settings)</label>
+                    <?php endif; ?>
                 </div>
 
                 <button type="submit" class="btn btn-primary" style="margin-top:12px;"><?php echo $page ? 'Save Page' : 'Create Page and Add Links →'; ?></button>
@@ -527,7 +572,8 @@ $styles = link_item_styles();
                                         <?php if ($it['image'] !== '' && in_array($it['style'], ['button', 'card'], true)): ?>
                                             <img class="lp-thumb" src="<?php echo e(media_url($it['image'])); ?>" alt="">
                                         <?php elseif ($it['style'] !== 'header'): ?>
-                                            <span class="lp-ico"><?php echo link_icon_svg(link_icon_name($it['url']), 20); ?></span>
+                                            <?php $ic = link_icon_name($it['url']); $icc = link_icon_color($ic); ?>
+                                            <span class="lp-ico"<?php if ($icc !== ''): ?> style="background:<?php echo e($icc); ?>;color:<?php echo e(link_on_color($icc)); ?>"<?php endif; ?>><?php echo link_icon_svg($ic, 20); ?></span>
                                         <?php endif; ?>
                                     </td>
                                     <td>
@@ -641,14 +687,47 @@ $styles = link_item_styles();
                     </select>
                 </div>
 
+                <?php
+                $quick = [
+                    ['whatsapp', 'https://wa.me/', 'Chat on WhatsApp', 'Add your number with the country code, digits only: https://wa.me/919876543210'],
+                    ['instagram', 'https://instagram.com/', 'Instagram', 'Add your username after instagram.com/'],
+                    ['facebook', 'https://facebook.com/', 'Facebook', 'Add your page name after facebook.com/'],
+                    ['messenger', 'https://m.me/', 'Message us', 'Add your page username after m.me/'],
+                    ['youtube', 'https://youtube.com/@', 'YouTube', 'Add your channel handle after @'],
+                    ['tiktok', 'https://tiktok.com/@', 'TikTok', 'Add your username after @'],
+                    ['x', 'https://x.com/', 'X', 'Add your username after x.com/'],
+                    ['threads', 'https://threads.net/@', 'Threads', 'Add your username after @'],
+                    ['telegram', 'https://t.me/', 'Telegram', 'Add your username or channel after t.me/'],
+                    ['snapchat', 'https://snapchat.com/add/', 'Snapchat', 'Add your username after /add/'],
+                    ['linkedin', 'https://linkedin.com/in/', 'LinkedIn', 'Add your profile name after /in/ (or use /company/ for a business page)'],
+                    ['pinterest', 'https://pinterest.com/', 'Pinterest', 'Add your username after pinterest.com/'],
+                    ['discord', 'https://discord.gg/', 'Join our Discord', 'Add your invite code after discord.gg/'],
+                    ['spotify', 'https://open.spotify.com/', 'Listen on Spotify', 'Paste your Spotify share link'],
+                    ['googlemaps', 'https://maps.app.goo.gl/', 'Find us on Google Maps', 'Paste the share link from Google Maps'],
+                    ['email', 'mailto:', 'Email us', 'Add your email address after mailto:'],
+                    ['phone', 'tel:+', 'Call us', 'Add your number with the country code after tel:+'],
+                ];
+                ?>
+                <div class="field" data-hide-for="header">
+                    <label>Quick add an app</label>
+                    <div class="lp-apps">
+                        <?php foreach ($quick as [$key, $prefix, $defTitle, $hint]): $color = link_icon_color($key); ?>
+                            <button type="button" class="lp-app" title="<?php echo e(link_icon_label($key)); ?>" aria-label="<?php echo e(link_icon_label($key)); ?>"
+                                data-prefix="<?php echo e($prefix); ?>" data-title="<?php echo e($defTitle); ?>" data-hint="<?php echo e($hint); ?>"
+                                <?php if ($color !== ''): ?>style="background:<?php echo e($color); ?>;color:<?php echo e(link_on_color($color)); ?>"<?php endif; ?>><?php echo link_icon_svg($key, 20); ?></button>
+                        <?php endforeach; ?>
+                    </div>
+                    <p class="form-hint" id="lpAppHint">Pick an app to fill in the start of its link.</p>
+                </div>
+
                 <div class="form-row">
                     <div class="field">
                         <label id="lpTitleLabel">Title *</label>
-                        <input type="text" name="title" maxlength="150" value="<?php echo e($item['title'] ?? ''); ?>" placeholder="e.g. Chat on WhatsApp">
+                        <input type="text" id="lpTitle" name="title" maxlength="150" value="<?php echo e($item['title'] ?? ''); ?>" placeholder="e.g. Chat on WhatsApp">
                     </div>
                     <div class="field" data-hide-for="header">
                         <label>Link *</label>
-                        <input type="text" name="url" maxlength="1000" value="<?php echo e($item['url'] ?? ''); ?>" placeholder="https://wa.me/15551234567">
+                        <input type="text" id="lpUrlInput" name="url" maxlength="1000" value="<?php echo e($item['url'] ?? ''); ?>" placeholder="https://wa.me/15551234567">
                         <p class="form-hint">Any web address, or <code>mailto:you@example.com</code> or <code>tel:+15551234567</code>. The icon is picked from the link (WhatsApp, Instagram, YouTube, Maps ...).</p>
                     </div>
                 </div>
@@ -712,6 +791,20 @@ $styles = link_item_styles();
                 }
                 select.addEventListener('change', update);
                 update();
+
+                var urlInput = document.getElementById('lpUrlInput');
+                var titleInput = document.getElementById('lpTitle');
+                document.querySelectorAll('.lp-app').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        urlInput.value = btn.getAttribute('data-prefix');
+                        if (select.value !== 'social' && titleInput.value.trim() === '') {
+                            titleInput.value = btn.getAttribute('data-title');
+                        }
+                        document.getElementById('lpAppHint').textContent = btn.getAttribute('data-hint');
+                        urlInput.focus();
+                        urlInput.setSelectionRange(urlInput.value.length, urlInput.value.length);
+                    });
+                });
             })();
         </script>
 

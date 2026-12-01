@@ -2,10 +2,13 @@
 // app/admin_header.php
 // Top of every admin screen: navigation and flash messages.
 // Expects $pageTitle and require_login() to have run.
-$adminNav = [
-    'index.php' => 'Link Pages',
-    'settings.php' => 'Settings',
-];
+$adminNav = ['index.php' => 'Link Pages'];
+if (is_admin()) {
+    $adminNav['users.php'] = 'Users';
+    $adminNav['settings.php'] = 'Settings';
+} else {
+    $adminNav['settings.php'] = 'Account';
+}
 $current = basename($_SERVER['PHP_SELF']);
 ?>
 <!doctype html>
@@ -27,6 +30,7 @@ $current = basename($_SERVER['PHP_SELF']);
                 <?php endforeach; ?>
                 <a href="../" target="_blank" rel="noopener">View site ↗</a>
             </nav>
+            <span class="lp-muted nav-user"><?php echo e(current_user()['email'] ?: current_user()['username']); ?></span>
             <form method="post" action="logout.php" class="lp-inline">
                 <?php echo csrf_field(); ?>
                 <button type="submit" class="btn btn-danger-sm">Sign out</button>

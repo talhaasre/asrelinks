@@ -5,6 +5,10 @@ mobile-friendly page with all your links: WhatsApp, website, Instagram, menus,
 catalogues, maps, offers and more. Every visit and click is counted, and each
 page gets a QR code for print.
 
+Use it just for yourself, or switch on sign-up and run your own link-in-bio
+service: visitors create a free account, confirm their email and manage their
+own pages, while you see and manage every account as the admin.
+
 It is plain PHP and MySQL with no build step and no Composer, so it runs on
 cheap shared hosting (Hostinger, cPanel, Namecheap, Bluehost...) as well as on
 any VPS. Install it with a web installer in about five minutes, then manage
@@ -14,9 +18,11 @@ everything from a simple admin panel.
 
 ## Features
 
+- **Your own link-in-bio service (optional):** free sign-up with email confirmation, password reset by email, a page limit per user, a landing page with a "claim your link" box, and an admin Users screen to block, confirm or delete accounts. Users can delete their own account.
 - **Unlimited link pages**, each at its own short link (`/sunrise-bakery`), with a profile picture or logo, cover banner, bio and a share button.
 - **Four kinds of items:** buttons (with an optional thumbnail), large featured cards with an image, a row of social icons, and section headings.
-- **Automatic icons** for WhatsApp, Instagram, Facebook, YouTube, LinkedIn, TikTok, X, Telegram, Google Maps, Pinterest, Behance, Dribbble, GitHub, Google Drive, PDFs, email and phone links.
+- **40+ app icons in their own colours:** WhatsApp, Instagram, Facebook, Messenger, YouTube, TikTok, X, Threads, Telegram, Snapchat, LinkedIn, Pinterest, Signal, Discord, WeChat, LINE, Viber, Spotify, Google Maps and more. Paste a link and the right icon appears, or use the "quick add" buttons. Prefer a calmer look? Switch a page to icons that match its theme.
+- **Automatic image optimisation:** uploads are resized for their spot (logo, cover, thumbnail, card), turned the right way up and saved as WebP, so a 6 MB phone photo usually becomes well under 300 KB. Hidden photo data such as GPS location is removed.
 - **Themes:** dark, light or gradient, any accent colour, and rounded, pill or square buttons. Highlight a button to make it stand out.
 - **Scheduling:** show a link from a start time and hide it after an end time, which is handy for limited offers.
 - **Click stats:** views, clicks, click rate, clicks per link, where visitors came from, devices and a day-by-day table. Bots and link previews are not counted.
@@ -26,6 +32,10 @@ everything from a simple admin panel.
 - **Private:** no third-party scripts, fonts or trackers on your pages. Visitor IPs are kept for one day only.
 
 ## Screenshots
+
+| Sign-up landing page | Users (admin) |
+| --- | --- |
+| ![Landing page](docs/screenshots/landing.png) | ![Users](docs/screenshots/admin-users.png) |
 
 | Page editor with QR code | Click stats |
 | --- | --- |
@@ -64,6 +74,14 @@ domains/yourdomain.com/
 ```
 
 Otherwise it uses `config/config.php` and `storage/uploads/` inside the app, which `.htaccess` blocks from the web.
+
+## Running it as a service for other people
+
+1. In the installer, tick **Let visitors sign up** (or later, in *Settings → Sign-up*).
+2. In *Settings*, set **Send account emails from** to an address on your own domain, such as `no-reply@yourdomain.com`, and click **Send me a test email**. Sign-up confirmations and password resets use PHP's `mail()`, which Hostinger and most shared hosts support. Creating that mailbox in your hosting panel helps keep emails out of spam.
+3. Choose how many pages each user may create, and whether users may switch off the footer credit.
+
+Your home address then shows a landing page where visitors claim a link like `yourdomain.com/their-name`. Pages of blocked accounts, and of accounts that have not confirmed their email, stay offline.
 
 ## Install by hand
 
@@ -106,7 +124,8 @@ Then open `http://localhost:8000/install.php`. You need a local MySQL or MariaDB
 | `/<slug>` | Shows the link page (`page.php`). |
 | `/<slug>/go/<id>` | Counts the click, then redirects to that link. The destination is read from the database, never from the address. |
 | `/media.php?f=...` | Serves uploaded images, after checking they are real images. |
-| `/admin/` | The admin panel. |
+| `/admin/` | The dashboard: each user's own pages, and for the admin also Users and Settings. |
+| `/admin/signup.php` | Free sign-up, when it is switched on. |
 | `/install.php` | The one-time installer. |
 
 ```
@@ -122,7 +141,9 @@ All tables share a prefix (`lp_` by default), so AsreLinks can live in a databas
 
 ## Upgrading
 
-Upload the new files over the old ones, but keep your config file and the `storage/uploads` folder if you use them. Your pages, links and stats stay in the database.
+Upload the new files over the old ones, but keep your config file and the `storage/uploads` folder if you use them. Your pages, links and stats stay in the database, and any database changes run by themselves on the next visit.
+
+Upgrading from 1.0: your existing admin becomes the super-admin and keeps all pages. Add your email in *Settings → Your account* so you can reset your password by email.
 
 ## FAQ
 
@@ -140,6 +161,6 @@ Issues and pull requests are welcome. Please keep it dependency-free, so it keep
 
 ## License
 
-[MIT](LICENSE). The bundled QR code library (`assets/qrcode-generator-1.4.4.js`) is by Kazuhiko Arase, also under the MIT license.
+[MIT](LICENSE). App logos come from [Simple Icons](https://simpleicons.org) (CC0); the brand names and logos belong to their owners. The bundled QR code library (`assets/qrcode-generator-1.4.4.js`) is by Kazuhiko Arase, also under the MIT license.
 
 Powered by [Asresoft.com](https://asresoft.com). Made by [Talha Asre](https://github.com/talhaasre).

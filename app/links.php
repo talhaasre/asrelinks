@@ -4,6 +4,8 @@
 // listing many destinations (WhatsApp, website, Instagram, catalogues ...).
 // Used by page.php (public page + click redirect) and the admin.
 
+require_once __DIR__ . '/brand_icons.php';
+
 /** Page themes the admin can pick. */
 function link_themes()
 {
@@ -23,6 +25,12 @@ function link_item_styles()
         'social' => 'Social icon (row under the name)',
         'header' => 'Section heading (text only, no link)',
     ];
+}
+
+/** How app icons are coloured. */
+function link_icon_styles()
+{
+    return ['brand' => 'App colours (WhatsApp green, Instagram pink ...)', 'mono' => 'Match the page theme'];
 }
 
 /** Button shapes. */
@@ -173,7 +181,7 @@ function link_item_live(array $item, $now = null)
     return true;
 }
 
-/** Which icon fits a destination link. */
+/** Which icon fits a destination link: a brand key (see brand_icons.php) or a generic icon. */
 function link_icon_name($url)
 {
     $url = strtolower((string) $url);
@@ -183,37 +191,41 @@ function link_icon_name($url)
     if (strpos($url, 'tel:') === 0) {
         return 'phone';
     }
+    if (strpos($url, 'sms:') === 0) {
+        return 'sms';
+    }
     $host = preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST));
-    $map = [
-        'whatsapp' => ['wa.me', 'whatsapp.com', 'api.whatsapp.com', 'chat.whatsapp.com', 'wa.link'],
-        'instagram' => ['instagram.com', 'instagr.am'],
-        'facebook' => ['facebook.com', 'fb.com', 'fb.me', 'm.facebook.com'],
-        'youtube' => ['youtube.com', 'youtu.be', 'm.youtube.com'],
-        'linkedin' => ['linkedin.com'],
-        'tiktok' => ['tiktok.com'],
-        'x' => ['x.com', 'twitter.com'],
-        'telegram' => ['t.me', 'telegram.me'],
-        'map' => ['maps.google.com', 'maps.app.goo.gl', 'goo.gl', 'g.page'],
-        'pinterest' => ['pinterest.com', 'pin.it'],
-        'behance' => ['behance.net'],
-        'dribbble' => ['dribbble.com'],
-        'github' => ['github.com'],
-        'drive' => ['drive.google.com', 'docs.google.com', 'dropbox.com', 'onedrive.live.com'],
-    ];
-    foreach ($map as $name => $hosts) {
-        foreach ($hosts as $h) {
+    foreach (link_brand_icons() as $name => $brand) {
+        foreach ($brand['hosts'] as $h) {
             if ($host === $h || substr($host, -strlen('.' . $h)) === '.' . $h) {
                 return $name;
             }
         }
     }
-    if (strpos($url, 'google.com/maps') !== false) {
-        return 'map';
+    if (strpos($url, 'google.com/maps') !== false || strpos($url, 'google.co.in/maps') !== false) {
+        return 'googlemaps';
+    }
+    if (preg_match('#(^|\.)(drive|docs)\.google\.com$|(^|\.)dropbox\.com$|(^|\.)onedrive\.live\.com$#', $host)) {
+        return 'drive';
     }
     if (preg_match('/\.pdf(\?|#|$)/', $url)) {
         return 'file';
     }
     return 'link';
+}
+
+/** Brand colour for an icon, or '' for generic icons. */
+function link_icon_color($name)
+{
+    $brands = link_brand_icons();
+    return isset($brands[$name]) ? $brands[$name]['color'] : '';
+}
+
+/** Text colour that stays readable on a brand colour. */
+function link_on_color($hex)
+{
+    [$r, $g, $b] = sscanf($hex, '#%02x%02x%02x');
+    return (0.299 * $r + 0.587 * $g + 0.114 * $b) > 170 ? '#111827' : '#ffffff';
 }
 
 /** Inline SVG icon (simple line icons, coloured by currentColor). */
@@ -236,23 +248,58 @@ function link_icon_svg($name, $size = 22)
         'drive' => '<path d="M9 3h6l6 10.5-3 5.5H6l-3-5.5z"/><path d="m9 3 6 10.5M15 3 9 13.5M3 13.5h18"/>',
         'file' => '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
         'email' => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
+        'sms' => '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8M8 13h5"/>',
         'phone' => '<path d="M5 3h3.5l1.5 4.5-2 1.5a12 12 0 0 0 7 7l1.5-2L21 15.5V19a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2z"/>',
         'link' => '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
         'share' => '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/>',
     ];
-    $inner = $paths[$name] ?? $paths['link'];
     $size = (int) $size;
+    $brands = link_brand_icons();
+    if (isset($brands[$name])) {
+        return '<svg xmlns="http://www.w3.org/2000/svg" width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="' . $brands[$name]['path'] . '"/></svg>';
+    }
+    $inner = $paths[$name] ?? $paths['link'];
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $inner . '</svg>';
 }
 
 /** Short label for a social icon (screen readers and tooltips). */
 function link_icon_label($name)
 {
-    $labels = [
-        'whatsapp' => 'WhatsApp', 'instagram' => 'Instagram', 'facebook' => 'Facebook', 'youtube' => 'YouTube',
-        'linkedin' => 'LinkedIn', 'tiktok' => 'TikTok', 'x' => 'X', 'telegram' => 'Telegram', 'map' => 'Location',
-        'pinterest' => 'Pinterest', 'behance' => 'Behance', 'dribbble' => 'Dribbble', 'github' => 'GitHub',
-        'drive' => 'Files', 'file' => 'File', 'email' => 'Email', 'phone' => 'Call', 'link' => 'Website',
-    ];
+    $brands = link_brand_icons();
+    if (isset($brands[$name])) {
+        return $brands[$name]['label'];
+    }
+    $labels = ['drive' => 'Files', 'file' => 'File', 'email' => 'Email', 'phone' => 'Call', 'sms' => 'Message', 'map' => 'Location', 'link' => 'Website'];
     return $labels[$name] ?? 'Link';
+}
+
+/** Delete a page with its links, uploaded images and stats. */
+function link_delete_page(array $page)
+{
+    $pdo = db();
+    $images = $pdo->prepare("SELECT image FROM " . t('items') . " WHERE page_id = ?");
+    $images->execute([(int) $page['id']]);
+    foreach ($images->fetchAll(PDO::FETCH_COLUMN) as $img) {
+        delete_upload((string) $img);
+    }
+    delete_upload((string) $page['avatar']);
+    delete_upload((string) $page['cover']);
+    $pdo->prepare("DELETE FROM " . t('events') . " WHERE page_id = ?")->execute([(int) $page['id']]);
+    $pdo->prepare("DELETE FROM " . t('items') . " WHERE page_id = ?")->execute([(int) $page['id']]);
+    $pdo->prepare("DELETE FROM " . t('pages') . " WHERE id = ?")->execute([(int) $page['id']]);
+    if (setting('home_page') === $page['slug']) {
+        setting_save('home_page', '');
+    }
+}
+
+/** Delete a user account and everything it owns. */
+function delete_user_and_pages($userId)
+{
+    $pdo = db();
+    $pages = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE user_id = ?");
+    $pages->execute([(int) $userId]);
+    foreach ($pages->fetchAll() as $page) {
+        link_delete_page($page);
+    }
+    $pdo->prepare("DELETE FROM " . t('users') . " WHERE id = ?")->execute([(int) $userId]);
 }

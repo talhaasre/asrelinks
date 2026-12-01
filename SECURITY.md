@@ -17,3 +17,10 @@ repository instead. You'll get a reply as soon as possible.
 - Public pages send a strict Content-Security-Policy with a per-request nonce.
 - Visitor IPs are kept for one day only (for flood protection), and old stats
   are deleted after the period set in Settings.
+- Sign-up, password reset and "send the link again" are rate limited per IP,
+  and sign-up has a hidden honeypot field against bots. Email links carry a
+  random 256-bit token; only its SHA-256 hash is stored, and reset links
+  expire after one hour. The forgot-password form gives the same answer
+  whether or not an account exists.
+- Each user can only open and change their own pages. Pages of blocked or
+  unconfirmed accounts are not shown publicly.

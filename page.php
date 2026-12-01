@@ -17,12 +17,19 @@ if (!lp_installed()) {
     exit;
 }
 
+require_once __DIR__ . '/app/schema.php';
+lp_upgrade_if_needed();
 $pdo = db();
 $slug = strtolower((string) ($lpSlug ?? $_GET['s'] ?? ''));
 $page = null;
 if (link_slug_valid($slug)) {
-    $stmt = $pdo->prepare("SELECT * FROM " . t('pages') . " WHERE slug = ? AND is_active = 1");
-    $stmt->execute([$slug]);
+    // Pages of blocked accounts, and of accounts that still have to confirm
+    // their email, stay offline.
+    $stmt = $pdo->prepare("SELECT p.* FROM " . t('pages') . " p
+        JOIN " . t('users') . " u ON u.id = p.user_id
+        WHERE p.slug = ? AND p.is_active = 1 AND u.status = 'active'
+          AND (u.role = 'admin' OR u.email_verified_at IS NOT NULL OR ? = '0')");
+    $stmt->execute([$slug, setting('require_verification')]);
     $page = $stmt->fetch() ?: null;
 }
 
@@ -75,6 +82,19 @@ foreach ($stmt->fetchAll() as $item) {
 }
 
 $theme = array_key_exists($page['theme'], link_themes()) ? $page['theme'] : 'dark';
+$brandIcons = ($page['icon_style'] ?? 'brand') !== 'mono';
+
+/** style="" and class for an icon shown in its app's colours (brand mode only). */
+$brandAttr = function ($icon, $social = false) use ($brandIcons) {
+    $color = $brandIcons ? link_icon_color($icon) : '';
+    if ($brandIcons && $social && $color === '') {
+        $color = '#475569'; // email, phone and website icons: a neutral circle next to the app colours
+    }
+    if ($color === '') {
+        return '';
+    }
+    return ' style="--b:' . $color . ';--o:' . link_on_color($color) . '" data-b="' . e($icon) . '"';
+};
 $accent = link_accent($page['accent']);
 $shape = array_key_exists($page['button_shape'], link_button_shapes()) ? $page['button_shape'] : 'rounded';
 $radius = ['rounded' => '14px', 'pill' => '999px', 'square' => '4px'][$shape];
@@ -167,6 +187,11 @@ header("Content-Security-Policy: default-src 'none'; img-src 'self' " . site_url
         .socials { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 16px; }
         .socials a { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; color: var(--text); text-decoration: none; transition: background .15s, transform .15s; }
         .socials a:hover, .socials a:focus-visible { background: var(--card-hover); transform: translateY(-1px); }
+        .socials a[data-b] { background: var(--b); color: var(--o); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); margin: 0 2px; }
+        .socials a[data-b]:hover, .socials a[data-b]:focus-visible { background: var(--b); filter: brightness(1.08); }
+        [data-b="instagram"] { background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285aeb 90%) !important; }
+        .lk .ico[data-b] { width: 40px; height: 40px; flex: 0 0 40px; margin: 2px; border-radius: calc(var(--radius) * .6); background: var(--b); color: var(--o); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+        .lk .ico[data-b] svg { width: 22px; height: 22px; }
         .list { display: flex; flex-direction: column; gap: 12px; margin-top: 26px; }
         .section { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); text-align: center; margin: 14px 0 0; }
         .lk {
@@ -223,7 +248,7 @@ header("Content-Security-Policy: default-src 'none'; img-src 'self' " . site_url
         <?php if ($socials): ?>
             <nav class="socials" aria-label="Social links">
                 <?php foreach ($socials as $s): $icon = link_icon_name($s['url']); $label = $s['title'] !== '' ? $s['title'] : link_icon_label($icon); ?>
-                    <a href="<?php echo e(link_go_url($page['slug'], $s['id'])); ?>" rel="noopener" aria-label="<?php echo e($label); ?>" title="<?php echo e($label); ?>"><?php echo link_icon_svg($icon, 24); ?></a>
+                    <a href="<?php echo e(link_go_url($page['slug'], $s['id'])); ?>" rel="noopener" aria-label="<?php echo e($label); ?>" title="<?php echo e($label); ?>"<?php echo $brandAttr($icon, true); ?>><?php echo link_icon_svg($icon, $brandIcons ? 22 : 24); ?></a>
                 <?php endforeach; ?>
             </nav>
         <?php endif; ?>
@@ -248,7 +273,8 @@ header("Content-Security-Policy: default-src 'none'; img-src 'self' " . site_url
                     <?php if ($it['image'] !== ''): ?>
                         <img class="thumb" src="<?php echo e(media_url($it['image'])); ?>" alt="" loading="lazy">
                     <?php else: ?>
-                        <span class="ico"><?php echo link_icon_svg(link_icon_name($it['url'])); ?></span>
+                        <?php $icon = link_icon_name($it['url']); ?>
+                        <span class="ico"<?php echo $brandAttr($icon); ?>><?php echo link_icon_svg($icon); ?></span>
                     <?php endif; ?>
                     <span class="txt">
                         <span class="ttl"><?php echo e($it['title']); ?></span>

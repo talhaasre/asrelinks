@@ -63,6 +63,11 @@ function setting_defaults()
         'branding_text' => 'Powered by Asresoft.com',
         'branding_url' => 'https://asresoft.com/?utm_source=asrelinks&utm_medium=referral',
         'stats_days_kept' => '730',      // older stats are removed automatically
+        'allow_signup' => '0',           // let visitors create their own account
+        'require_verification' => '1',   // new accounts must confirm their email first
+        'max_pages' => '3',              // pages each normal user may create (0 = no limit)
+        'users_can_hide_branding' => '0', // let normal users switch off the footer credit
+        'mail_from' => '',               // sender address for account emails, e.g. no-reply@example.com
     ];
 }
 
@@ -144,28 +149,63 @@ function security_headers()
     header('Cache-Control: no-store');
 }
 
-/** Admin pages: must be logged in, and every POST must carry the CSRF token. */
+/** The signed-in user's row (cached for the request), or null. */
+function current_user()
+{
+    static $user = false;
+    if ($user !== false) {
+        return $user;
+    }
+    $user = null;
+    if (!empty($_SESSION['lp_user_id'])) {
+        $stmt = db()->prepare("SELECT * FROM " . t('users') . " WHERE id = ?");
+        $stmt->execute([(int) $_SESSION['lp_user_id']]);
+        $user = $stmt->fetch() ?: null;
+    }
+    return $user;
+}
+
+function is_admin()
+{
+    $user = current_user();
+    return $user !== null && $user['role'] === 'admin';
+}
+
+/**
+ * Dashboard pages: must be signed in with an active account, and every POST
+ * must carry the CSRF token. Returns the user's row.
+ */
 function require_login()
 {
     lp_start_session();
     security_headers();
     if (!is_logged_in()) {
-        header('Location: login.php');
-        exit;
+        redirect('login.php');
     }
-    // Sign out sessions whose user was deleted or whose password changed.
-    $stmt = db()->prepare("SELECT id, username, password FROM " . t('users') . " WHERE id = ?");
-    $stmt->execute([(int) $_SESSION['lp_user_id']]);
-    $user = $stmt->fetch();
-    if (!$user || !hash_equals((string) ($_SESSION['lp_pw'] ?? ''), substr(hash('sha256', $user['password']), 0, 16))) {
+    require_once __DIR__ . '/schema.php';
+    lp_upgrade_if_needed();
+    $user = current_user();
+    // Sign out sessions whose user was deleted or blocked, or whose password changed.
+    if (!$user || $user['status'] !== 'active'
+        || !hash_equals((string) ($_SESSION['lp_pw'] ?? ''), substr(hash('sha256', $user['password']), 0, 16))) {
         $_SESSION = [];
         session_destroy();
-        header('Location: login.php');
-        exit;
+        redirect('login.php');
     }
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_valid()) {
         http_response_code(403);
         exit('Your session expired or the request could not be verified. Go back, reload the page and try again.');
+    }
+    return $user;
+}
+
+/** Super-admin only screens. */
+function require_admin()
+{
+    $user = require_login();
+    if ($user['role'] !== 'admin') {
+        http_response_code(403);
+        exit('Only the site admin can open this page.');
     }
     return $user;
 }
@@ -175,9 +215,63 @@ function login_user(array $user)
 {
     session_regenerate_id(true);
     $_SESSION['lp_user_id'] = (int) $user['id'];
-    $_SESSION['lp_user'] = $user['username'];
     $_SESSION['lp_pw'] = substr(hash('sha256', $user['password']), 0, 16);
     unset($_SESSION['lp_csrf']);
+}
+
+/**
+ * Simple per-IP rate limit. Returns false when $action was done $limit times
+ * in the last $minutes; otherwise records it and returns true.
+ */
+function throttle($action, $limit, $minutes)
+{
+    $pdo = db();
+    $ip = client_ip();
+    $pdo->prepare("DELETE FROM " . t('throttle') . " WHERE created_at < (NOW() - INTERVAL 1 DAY)")->execute();
+    $count = $pdo->prepare("SELECT COUNT(*) FROM " . t('throttle') . " WHERE action = ? AND ip = ? AND created_at > (NOW() - INTERVAL " . (int) $minutes . " MINUTE)");
+    $count->execute([$action, $ip]);
+    if ((int) $count->fetchColumn() >= $limit) {
+        return false;
+    }
+    $pdo->prepare("INSERT INTO " . t('throttle') . " (action, ip) VALUES (?, ?)")->execute([$action, $ip]);
+    return true;
+}
+
+/** A long random token for email links. The database stores only its hash. */
+function new_token(&$hash)
+{
+    $token = bin2hex(random_bytes(32));
+    $hash = hash('sha256', $token);
+    return $token;
+}
+
+/** Plain-text email through PHP's mail(), which shared hosts like Hostinger support. */
+function send_mail($to, $subject, $body)
+{
+    $from = setting('mail_from');
+    if ($from === '' || !filter_var($from, FILTER_VALIDATE_EMAIL)) {
+        $host = preg_replace('/^www\./', '', (string) parse_url(site_url(), PHP_URL_HOST));
+        $from = 'no-reply@' . ($host !== '' ? $host : 'localhost');
+    }
+    $name = str_replace(["\r", "\n", '"'], '', setting('site_name'));
+    $headers = [
+        'From: "' . $name . '" <' . $from . '>',
+        'Reply-To: ' . $from,
+        'MIME-Version: 1.0',
+        'Content-Type: text/plain; charset=UTF-8',
+        'Content-Transfer-Encoding: 8bit',
+    ];
+    $subject = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+    $ok = @mail($to, $subject, $body, implode("\r\n", $headers), '-f' . $from);
+    if (!$ok) {
+        error_log('AsreLinks: mail() failed for ' . $to);
+    }
+    return $ok;
+}
+
+function valid_email($email)
+{
+    return is_string($email) && strlen($email) <= 190 && filter_var($email, FILTER_VALIDATE_EMAIL) !== false;
 }
 
 function client_ip()
@@ -236,8 +330,13 @@ function allowed_image_types()
     return ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif'];
 }
 
-/** Store one uploaded image. Returns "<folder>/<file>" or null (reason in $error). */
-function upload_image($file, $folder, &$error = null)
+/**
+ * Store one uploaded image. Returns "<folder>/<file>" or null (reason in $error).
+ * The image is shrunk to fit $maxW x $maxH and re-saved as WebP when that is
+ * smaller (see optimize_image), so pages load fast and use little disk space.
+ * $saved receives [original bytes, stored bytes].
+ */
+function upload_image($file, $folder, &$error = null, $maxW = 1600, $maxH = 1600, &$saved = null)
 {
     $error = null;
     if (!in_array($folder, upload_folders(), true) || !isset($file['error']) || is_array($file['error'])) {
@@ -269,8 +368,12 @@ function upload_image($file, $folder, &$error = null)
         return null;
     }
     $info = @getimagesize($file['tmp_name']);
-    if ($info === false || $info[0] < 1 || $info[1] < 1 || $info[0] > 12000 || $info[1] > 12000) {
+    if ($info === false || $info[0] < 1 || $info[1] < 1) {
         $error = 'The file is not a valid image.';
+        return null;
+    }
+    if ($info[0] * $info[1] > 40000000) {
+        $error = 'The image is too big in pixels. Please use one under about 6000 × 6000.';
         return null;
     }
     $dir = lp_config()['uploads_dir'] . '/' . $folder;
@@ -279,13 +382,123 @@ function upload_image($file, $folder, &$error = null)
         $error = 'The server could not save the file. Check that the uploads folder is writable.';
         return null;
     }
-    $name = bin2hex(random_bytes(16)) . '.' . $types[$mime];
-    if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) {
-        $error = 'The server could not save the file. Check that the uploads folder is writable.';
-        return null;
+    $optimized = optimize_image($file['tmp_name'], $mime, $info[0], $info[1], $maxW, $maxH);
+    $base = bin2hex(random_bytes(16));
+    if ($optimized !== null) {
+        [$bytes, $ext] = $optimized;
+        $name = $base . '.' . $ext;
+        if (@file_put_contents($dir . '/' . $name, $bytes, LOCK_EX) === false) {
+            $error = 'The server could not save the file. Check that the uploads folder is writable.';
+            return null;
+        }
+        $saved = [(int) $file['size'], strlen($bytes)];
+    } else {
+        $name = $base . '.' . $types[$mime];
+        if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) {
+            $error = 'The server could not save the file. Check that the uploads folder is writable.';
+            return null;
+        }
+        $saved = [(int) $file['size'], (int) $file['size']];
     }
     @chmod($dir . '/' . $name, 0644);
     return $folder . '/' . $name;
+}
+
+/**
+ * Shrink an image to fit $maxW x $maxH, fix phone-camera rotation, drop
+ * hidden data (EXIF, GPS) and re-encode it as WebP (JPEG or PNG when the
+ * server's GD has no WebP). Returns [bytes, extension], or null to keep the
+ * original file: when GD is missing, for animated GIFs, or when the original
+ * is already smaller and needs no resizing.
+ */
+function optimize_image($path, $mime, $w, $h, $maxW, $maxH)
+{
+    if (!function_exists('imagecreatetruecolor')) {
+        return null;
+    }
+    if ($mime === 'image/gif') {
+        $raw = (string) @file_get_contents($path);
+        if (preg_match_all('/\x00\x21\xF9\x04/', $raw) > 1) {
+            return null; // animated: re-encoding would keep only the first frame
+        }
+    }
+    $loaders = ['image/jpeg' => 'imagecreatefromjpeg', 'image/png' => 'imagecreatefrompng', 'image/webp' => 'imagecreatefromwebp', 'image/gif' => 'imagecreatefromgif'];
+    $load = $loaders[$mime] ?? null;
+    if ($load === null || !function_exists($load)) {
+        return null;
+    }
+    $oldLimit = ini_get('memory_limit');
+    if ((int) $oldLimit !== -1 && (int) $oldLimit < 256) {
+        @ini_set('memory_limit', '256M');
+    }
+    $src = @$load($path);
+    if (!$src) {
+        return null;
+    }
+
+    // Photos from phones are often stored sideways with an EXIF "rotate me" note.
+    $rotated = false;
+    if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+        $exif = @exif_read_data($path);
+        $angle = [3 => 180, 6 => -90, 8 => 90][(int) ($exif['Orientation'] ?? 1)] ?? 0;
+        if ($angle !== 0) {
+            $turned = imagerotate($src, $angle, 0);
+            if ($turned) {
+                imagedestroy($src);
+                $src = $turned;
+                $rotated = true;
+                [$w, $h] = [imagesx($src), imagesy($src)];
+            }
+        }
+    }
+
+    $scale = min(1, $maxW / $w, $maxH / $h);
+    $nw = max(1, (int) round($w * $scale));
+    $nh = max(1, (int) round($h * $scale));
+    $hasAlpha = in_array($mime, ['image/png', 'image/webp', 'image/gif'], true);
+    if ($scale < 1 || !imageistruecolor($src)) {
+        $dst = imagecreatetruecolor($nw, $nh);
+        if ($hasAlpha) {
+            imagealphablending($dst, false);
+            imagesavealpha($dst, true);
+            imagefill($dst, 0, 0, imagecolorallocatealpha($dst, 0, 0, 0, 127));
+        }
+        imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+        imagedestroy($src);
+        $src = $dst;
+    } elseif ($hasAlpha) {
+        imagesavealpha($src, true);
+    }
+
+    ob_start();
+    if (function_exists('imagewebp')) {
+        imagewebp($src, null, 80);
+        $ext = 'webp';
+    } elseif ($hasAlpha) {
+        imagepng($src, null, 9);
+        $ext = 'png';
+    } else {
+        imagejpeg($src, null, 82);
+        $ext = 'jpg';
+    }
+    $bytes = (string) ob_get_clean();
+    imagedestroy($src);
+    @ini_set('memory_limit', $oldLimit);
+
+    if ($bytes === '') {
+        return null;
+    }
+    // Already small and no resize or rotation needed: keep the original.
+    if ($scale >= 1 && !$rotated && strlen($bytes) >= (int) @filesize($path)) {
+        return null;
+    }
+    return [$bytes, $ext];
+}
+
+/** "2.4 MB", "86 KB" */
+function format_bytes($bytes)
+{
+    return $bytes >= 1048576 ? round($bytes / 1048576, 1) . ' MB' : max(1, round($bytes / 1024)) . ' KB';
 }
 
 /** Absolute file path for a stored reference, or null if malformed or missing. */
@@ -320,16 +533,20 @@ function delete_upload($ref)
  * Save a newly uploaded image from form field $field, replacing $existing.
  * On a rejected upload the old image is kept and the reason is flashed.
  */
-function replace_upload($field, $folder, $existing)
+function replace_upload($field, $folder, $existing, $maxW = 1600, $maxH = 1600)
 {
     if (empty($_FILES[$field]) || ($_FILES[$field]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
         return (string) $existing;
     }
     $error = null;
-    $ref = upload_image($_FILES[$field], $folder, $error);
+    $saved = null;
+    $ref = upload_image($_FILES[$field], $folder, $error, $maxW, $maxH, $saved);
     if ($ref === null) {
         flash($error ?: 'The image could not be uploaded.', 'error');
         return (string) $existing;
+    }
+    if ($saved && $saved[1] < $saved[0] * 0.9) {
+        flash('Image optimised: ' . format_bytes($saved[0]) . ' → ' . format_bytes($saved[1]) . '.');
     }
     if ($existing && $existing !== $ref) {
         delete_upload($existing);
