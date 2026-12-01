@@ -3,7 +3,7 @@
 // Creates and upgrades the database tables. Safe to run more than once:
 // install.php runs it, and the admin runs it after an upgrade.
 
-define('LP_SCHEMA_VERSION', 2);
+define('LP_SCHEMA_VERSION', 3);
 
 function lp_migrate(PDO $pdo, $prefix)
 {
@@ -103,6 +103,9 @@ function lp_migrate(PDO $pdo, $prefix)
         }
         $pdo->prepare("UPDATE {$p}pages SET user_id = ? WHERE user_id IS NULL")->execute([$first]);
     }
+
+    // v3: app icons in their brand colours, or in the page's own colours.
+    lp_add_columns($pdo, "{$p}pages", ['icon_style' => "VARCHAR(10) NOT NULL DEFAULT 'brand'"]);
 
     $pdo->exec("CREATE TABLE IF NOT EXISTS {$p}throttle (
         id INT AUTO_INCREMENT PRIMARY KEY,

@@ -69,8 +69,14 @@ $description = 'Put all your links on one page: WhatsApp, website, Instagram, me
         .phone .av { width: 64px; height: 64px; border-radius: 50%; background: #f59e0b; color: #0f172a; display: grid; place-items: center; font-weight: 800; font-size: 26px; margin: 0 auto 10px; }
         .phone b { display: block; font-size: 16px; }
         .phone small { display: block; color: var(--muted); font-size: 12px; margin: 4px 0 16px; }
-        .phone .ln { background: rgba(255, 255, 255, .06); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 14px; font-weight: 600; margin-top: 9px; }
+        .phone .ln { position: relative; background: rgba(255, 255, 255, .06); border: 1px solid var(--border); border-radius: 12px; padding: 11px 38px; font-size: 14px; font-weight: 600; margin-top: 9px; }
+        .phone .ln .ic { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; }
+        .phone [data-b] { background: var(--b); color: var(--o); }
+        .phone .soc { display: flex; justify-content: center; gap: 8px; margin: -4px 0 14px; }
+        .phone .soc span { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+        .phone [data-b="instagram"] { background: radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285aeb 90%); }
         .phone .ln.hl { background: #f59e0b; border-color: #f59e0b; color: #0f172a; }
+        .phone .ln .ic:not([data-b]) { color: var(--muted); }
         .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding-bottom: 64px; }
         .f { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
         .f h3 { margin: 0 0 6px; font-size: 17px; }
@@ -118,15 +124,22 @@ $description = 'Put all your links on one page: WhatsApp, website, Instagram, me
                 <div class="av">S</div>
                 <b>Sunrise Bakery</b>
                 <small>Fresh bread every morning</small>
-                <div class="ln hl">Order on WhatsApp</div>
-                <div class="ln">Today's menu</div>
-                <div class="ln">Find the shop</div>
-                <div class="ln">Birthday cakes</div>
+                <div class="soc">
+                    <?php foreach (['instagram', 'facebook', 'youtube', 'tiktok', 'snapchat'] as $app): $c = link_icon_color($app); ?>
+                        <span style="--b:<?php echo e($c); ?>;--o:<?php echo e(link_on_color($c)); ?>" data-b="<?php echo e($app); ?>"><?php echo link_icon_svg($app, 18); ?></span>
+                    <?php endforeach; ?>
+                </div>
+                <?php foreach ([['whatsapp', 'Order on WhatsApp', true], ['googlemaps', 'Find the shop', false], ['telegram', 'Daily offers', false], ['link', 'Birthday cakes', false]] as [$app, $label, $hl]): $c = link_icon_color($app); ?>
+                    <div class="ln<?php echo $hl ? ' hl' : ''; ?>">
+                        <span class="ic"<?php if ($c !== ''): ?> style="--b:<?php echo e($c); ?>;--o:<?php echo e(link_on_color($c)); ?>" data-b="<?php echo e($app); ?>"<?php endif; ?>><?php echo link_icon_svg($app, 16); ?></span>
+                        <?php echo e($label); ?>
+                    </div>
+                <?php endforeach; ?>
             </div>
         </section>
         <section class="features">
-            <div class="f"><h3>Buttons, cards and icons</h3><p>Big image cards for offers, buttons with thumbnails, social icons and section headings. Icons for WhatsApp, Instagram, YouTube, Maps and more are picked for you.</p></div>
-            <div class="f"><h3>Your style</h3><p>Dark, light or gradient themes, any brand colour, your logo and a cover banner. Looks right on every phone.</p></div>
+            <div class="f"><h3>40+ app icons</h3><p>WhatsApp, Instagram, Facebook, YouTube, TikTok, Telegram, Snapchat, Google Maps and many more, in their own colours. Paste a link and the right icon appears.</p></div>
+            <div class="f"><h3>Your style, fast pages</h3><p>Dark, light or gradient themes, any brand colour, your logo, a cover banner and image cards. Photos are shrunk automatically, so pages open fast on mobile data.</p></div>
             <div class="f"><h3>Click stats</h3><p>See views, clicks per link, where visitors came from and which devices they use. Bots and link previews are left out.</p></div>
             <div class="f"><h3>QR code included</h3><p>Download a print-ready QR code for menus, shop counters, flyers and visiting cards.</p></div>
             <div class="f"><h3>Schedule offers</h3><p>Show a link from a start time and hide it after an end time, so limited offers switch on and off by themselves.</p></div>

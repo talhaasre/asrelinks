@@ -21,7 +21,8 @@ everything from a simple admin panel.
 - **Your own link-in-bio service (optional):** free sign-up with email confirmation, password reset by email, a page limit per user, a landing page with a "claim your link" box, and an admin Users screen to block, confirm or delete accounts. Users can delete their own account.
 - **Unlimited link pages**, each at its own short link (`/sunrise-bakery`), with a profile picture or logo, cover banner, bio and a share button.
 - **Four kinds of items:** buttons (with an optional thumbnail), large featured cards with an image, a row of social icons, and section headings.
-- **Automatic icons** for WhatsApp, Instagram, Facebook, YouTube, LinkedIn, TikTok, X, Telegram, Google Maps, Pinterest, Behance, Dribbble, GitHub, Google Drive, PDFs, email and phone links.
+- **40+ app icons in their own colours:** WhatsApp, Instagram, Facebook, Messenger, YouTube, TikTok, X, Threads, Telegram, Snapchat, LinkedIn, Pinterest, Signal, Discord, WeChat, LINE, Viber, Spotify, Google Maps and more. Paste a link and the right icon appears, or use the "quick add" buttons. Prefer a calmer look? Switch a page to icons that match its theme.
+- **Automatic image optimisation:** uploads are resized for their spot (logo, cover, thumbnail, card), turned the right way up and saved as WebP, so a 6 MB phone photo usually becomes well under 300 KB. Hidden photo data such as GPS location is removed.
 - **Themes:** dark, light or gradient, any accent colour, and rounded, pill or square buttons. Highlight a button to make it stand out.
 - **Scheduling:** show a link from a start time and hide it after an end time, which is handy for limited offers.
 - **Click stats:** views, clicks, click rate, clicks per link, where visitors came from, devices and a day-by-day table. Bots and link previews are not counted.
@@ -160,6 +161,6 @@ Issues and pull requests are welcome. Please keep it dependency-free, so it keep
 
 ## License
 
-[MIT](LICENSE). The bundled QR code library (`assets/qrcode-generator-1.4.4.js`) is by Kazuhiko Arase, also under the MIT license.
+[MIT](LICENSE). App logos come from [Simple Icons](https://simpleicons.org) (CC0); the brand names and logos belong to their owners. The bundled QR code library (`assets/qrcode-generator-1.4.4.js`) is by Kazuhiko Arase, also under the MIT license.
 
 Powered by [Asresoft.com](https://asresoft.com). Made by [Talha Asre](https://github.com/talhaasre).

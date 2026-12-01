@@ -330,8 +330,13 @@ function allowed_image_types()
     return ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif'];
 }
 
-/** Store one uploaded image. Returns "<folder>/<file>" or null (reason in $error). */
-function upload_image($file, $folder, &$error = null)
+/**
+ * Store one uploaded image. Returns "<folder>/<file>" or null (reason in $error).
+ * The image is shrunk to fit $maxW x $maxH and re-saved as WebP when that is
+ * smaller (see optimize_image), so pages load fast and use little disk space.
+ * $saved receives [original bytes, stored bytes].
+ */
+function upload_image($file, $folder, &$error = null, $maxW = 1600, $maxH = 1600, &$saved = null)
 {
     $error = null;
     if (!in_array($folder, upload_folders(), true) || !isset($file['error']) || is_array($file['error'])) {
@@ -363,8 +368,12 @@ function upload_image($file, $folder, &$error = null)
         return null;
     }
     $info = @getimagesize($file['tmp_name']);
-    if ($info === false || $info[0] < 1 || $info[1] < 1 || $info[0] > 12000 || $info[1] > 12000) {
+    if ($info === false || $info[0] < 1 || $info[1] < 1) {
         $error = 'The file is not a valid image.';
+        return null;
+    }
+    if ($info[0] * $info[1] > 40000000) {
+        $error = 'The image is too big in pixels. Please use one under about 6000 × 6000.';
         return null;
     }
     $dir = lp_config()['uploads_dir'] . '/' . $folder;
@@ -373,13 +382,123 @@ function upload_image($file, $folder, &$error = null)
         $error = 'The server could not save the file. Check that the uploads folder is writable.';
         return null;
     }
-    $name = bin2hex(random_bytes(16)) . '.' . $types[$mime];
-    if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) {
-        $error = 'The server could not save the file. Check that the uploads folder is writable.';
-        return null;
+    $optimized = optimize_image($file['tmp_name'], $mime, $info[0], $info[1], $maxW, $maxH);
+    $base = bin2hex(random_bytes(16));
+    if ($optimized !== null) {
+        [$bytes, $ext] = $optimized;
+        $name = $base . '.' . $ext;
+        if (@file_put_contents($dir . '/' . $name, $bytes, LOCK_EX) === false) {
+            $error = 'The server could not save the file. Check that the uploads folder is writable.';
+            return null;
+        }
+        $saved = [(int) $file['size'], strlen($bytes)];
+    } else {
+        $name = $base . '.' . $types[$mime];
+        if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) {
+            $error = 'The server could not save the file. Check that the uploads folder is writable.';
+            return null;
+        }
+        $saved = [(int) $file['size'], (int) $file['size']];
     }
     @chmod($dir . '/' . $name, 0644);
     return $folder . '/' . $name;
+}
+
+/**
+ * Shrink an image to fit $maxW x $maxH, fix phone-camera rotation, drop
+ * hidden data (EXIF, GPS) and re-encode it as WebP (JPEG or PNG when the
+ * server's GD has no WebP). Returns [bytes, extension], or null to keep the
+ * original file: when GD is missing, for animated GIFs, or when the original
+ * is already smaller and needs no resizing.
+ */
+function optimize_image($path, $mime, $w, $h, $maxW, $maxH)
+{
+    if (!function_exists('imagecreatetruecolor')) {
+        return null;
+    }
+    if ($mime === 'image/gif') {
+        $raw = (string) @file_get_contents($path);
+        if (preg_match_all('/\x00\x21\xF9\x04/', $raw) > 1) {
+            return null; // animated: re-encoding would keep only the first frame
+        }
+    }
+    $loaders = ['image/jpeg' => 'imagecreatefromjpeg', 'image/png' => 'imagecreatefrompng', 'image/webp' => 'imagecreatefromwebp', 'image/gif' => 'imagecreatefromgif'];
+    $load = $loaders[$mime] ?? null;
+    if ($load === null || !function_exists($load)) {
+        return null;
+    }
+    $oldLimit = ini_get('memory_limit');
+    if ((int) $oldLimit !== -1 && (int) $oldLimit < 256) {
+        @ini_set('memory_limit', '256M');
+    }
+    $src = @$load($path);
+    if (!$src) {
+        return null;
+    }
+
+    // Photos from phones are often stored sideways with an EXIF "rotate me" note.
+    $rotated = false;
+    if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+        $exif = @exif_read_data($path);
+        $angle = [3 => 180, 6 => -90, 8 => 90][(int) ($exif['Orientation'] ?? 1)] ?? 0;
+        if ($angle !== 0) {
+            $turned = imagerotate($src, $angle, 0);
+            if ($turned) {
+                imagedestroy($src);
+                $src = $turned;
+                $rotated = true;
+                [$w, $h] = [imagesx($src), imagesy($src)];
+            }
+        }
+    }
+
+    $scale = min(1, $maxW / $w, $maxH / $h);
+    $nw = max(1, (int) round($w * $scale));
+    $nh = max(1, (int) round($h * $scale));
+    $hasAlpha = in_array($mime, ['image/png', 'image/webp', 'image/gif'], true);
+    if ($scale < 1 || !imageistruecolor($src)) {
+        $dst = imagecreatetruecolor($nw, $nh);
+        if ($hasAlpha) {
+            imagealphablending($dst, false);
+            imagesavealpha($dst, true);
+            imagefill($dst, 0, 0, imagecolorallocatealpha($dst, 0, 0, 0, 127));
+        }
+        imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+        imagedestroy($src);
+        $src = $dst;
+    } elseif ($hasAlpha) {
+        imagesavealpha($src, true);
+    }
+
+    ob_start();
+    if (function_exists('imagewebp')) {
+        imagewebp($src, null, 80);
+        $ext = 'webp';
+    } elseif ($hasAlpha) {
+        imagepng($src, null, 9);
+        $ext = 'png';
+    } else {
+        imagejpeg($src, null, 82);
+        $ext = 'jpg';
+    }
+    $bytes = (string) ob_get_clean();
+    imagedestroy($src);
+    @ini_set('memory_limit', $oldLimit);
+
+    if ($bytes === '') {
+        return null;
+    }
+    // Already small and no resize or rotation needed: keep the original.
+    if ($scale >= 1 && !$rotated && strlen($bytes) >= (int) @filesize($path)) {
+        return null;
+    }
+    return [$bytes, $ext];
+}
+
+/** "2.4 MB", "86 KB" */
+function format_bytes($bytes)
+{
+    return $bytes >= 1048576 ? round($bytes / 1048576, 1) . ' MB' : max(1, round($bytes / 1024)) . ' KB';
 }
 
 /** Absolute file path for a stored reference, or null if malformed or missing. */
@@ -414,16 +533,20 @@ function delete_upload($ref)
  * Save a newly uploaded image from form field $field, replacing $existing.
  * On a rejected upload the old image is kept and the reason is flashed.
  */
-function replace_upload($field, $folder, $existing)
+function replace_upload($field, $folder, $existing, $maxW = 1600, $maxH = 1600)
 {
     if (empty($_FILES[$field]) || ($_FILES[$field]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
         return (string) $existing;
     }
     $error = null;
-    $ref = upload_image($_FILES[$field], $folder, $error);
+    $saved = null;
+    $ref = upload_image($_FILES[$field], $folder, $error, $maxW, $maxH, $saved);
     if ($ref === null) {
         flash($error ?: 'The image could not be uploaded.', 'error');
         return (string) $existing;
+    }
+    if ($saved && $saved[1] < $saved[0] * 0.9) {
+        flash('Image optimised: ' . format_bytes($saved[0]) . ' → ' . format_bytes($saved[1]) . '.');
     }
     if ($existing && $existing !== $ref) {
         delete_upload($existing);

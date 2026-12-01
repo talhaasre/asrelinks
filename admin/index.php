@@ -85,6 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $theme = array_key_exists($_POST['theme'] ?? '', link_themes()) ? $_POST['theme'] : 'dark';
         $shape = array_key_exists($_POST['button_shape'] ?? '', link_button_shapes()) ? $_POST['button_shape'] : 'rounded';
         $accent = link_accent($_POST['accent'] ?? '');
+        $iconStyle = array_key_exists($_POST['icon_style'] ?? '', link_icon_styles()) ? $_POST['icon_style'] : 'brand';
         $showShare = isset($_POST['show_share']) ? 1 : 0;
         $showBranding = isset($_POST['show_branding']) ? 1 : 0;
         if (!$isAdmin && setting('users_can_hide_branding') !== '1') {
@@ -116,18 +117,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             links_redirect('index.php?action=page' . ($pageId ? '&id=' . $pageId : ''));
         }
 
-        $avatar = replace_upload('avatar', 'pages', $existing['avatar'] ?? '');
-        $cover = replace_upload('cover', 'pages', $existing['cover'] ?? '');
+        $avatar = replace_upload('avatar', 'pages', $existing['avatar'] ?? '', 400, 400);
+        $cover = replace_upload('cover', 'pages', $existing['cover'] ?? '', 1600, 900);
 
         if ($existing && $existing['slug'] !== $slug && setting('home_page') === $existing['slug']) {
             setting_save('home_page', $slug);
         }
         if ($existing) {
-            $pdo->prepare("UPDATE $TP SET slug=?, title=?, bio=?, avatar=?, cover=?, theme=?, accent=?, button_shape=?, show_share=?, show_branding=?, is_active=? WHERE id=?")
-                ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive, $pageId]);
+            $pdo->prepare("UPDATE $TP SET slug=?, title=?, bio=?, avatar=?, cover=?, theme=?, accent=?, button_shape=?, icon_style=?, show_share=?, show_branding=?, is_active=? WHERE id=?")
+                ->execute([$slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $iconStyle, $showShare, $showBranding, $isActive, $pageId]);
         } else {
-            $pdo->prepare("INSERT INTO $TP (user_id, slug, title, bio, avatar, cover, theme, accent, button_shape, show_share, show_branding, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                ->execute([(int) $currentUser['id'], $slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $showShare, $showBranding, $isActive]);
+            $pdo->prepare("INSERT INTO $TP (user_id, slug, title, bio, avatar, cover, theme, accent, button_shape, icon_style, show_share, show_branding, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([(int) $currentUser['id'], $slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $iconStyle, $showShare, $showBranding, $isActive]);
             $pageId = (int) $pdo->lastInsertId();
         }
         links_redirect('index.php?action=page&id=' . $pageId . '&msg=saved');
@@ -176,7 +177,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             links_redirect($back);
         }
 
-        $image = $style === 'header' || $style === 'social' ? (string) ($item['image'] ?? '') : replace_upload('image', 'items', $item['image'] ?? '');
+        $image = $style === 'header' || $style === 'social' ? (string) ($item['image'] ?? '') : replace_upload('image', 'items', $item['image'] ?? '', $style === 'card' ? 1200 : 400, $style === 'card' ? 1200 : 400);
 
         if ($item) {
             $pdo->prepare("UPDATE $TI SET style=?, title=?, description=?, url=?, image=?, highlight=?, is_active=?, starts_at=?, ends_at=? WHERE id=? AND page_id=?")
@@ -475,6 +476,14 @@ $styles = link_item_styles();
                             <?php endforeach; ?>
                         </select>
                     </div>
+                    <div class="field">
+                        <label>App icons</label>
+                        <select name="icon_style">
+                            <?php foreach (link_icon_styles() as $k => $label): ?>
+                                <option value="<?php echo e($k); ?>" <?php echo ($page['icon_style'] ?? 'brand') === $k ? 'selected' : ''; ?>><?php echo e($label); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                 </div>
 
                 <div class="field" style="display:flex; gap:24px; flex-wrap:wrap;">
@@ -563,7 +572,8 @@ $styles = link_item_styles();
                                         <?php if ($it['image'] !== '' && in_array($it['style'], ['button', 'card'], true)): ?>
                                             <img class="lp-thumb" src="<?php echo e(media_url($it['image'])); ?>" alt="">
                                         <?php elseif ($it['style'] !== 'header'): ?>
-                                            <span class="lp-ico"><?php echo link_icon_svg(link_icon_name($it['url']), 20); ?></span>
+                                            <?php $ic = link_icon_name($it['url']); $icc = link_icon_color($ic); ?>
+                                            <span class="lp-ico"<?php if ($icc !== ''): ?> style="background:<?php echo e($icc); ?>;color:<?php echo e(link_on_color($icc)); ?>"<?php endif; ?>><?php echo link_icon_svg($ic, 20); ?></span>
                                         <?php endif; ?>
                                     </td>
                                     <td>
@@ -677,14 +687,47 @@ $styles = link_item_styles();
                     </select>
                 </div>
 
+                <?php
+                $quick = [
+                    ['whatsapp', 'https://wa.me/', 'Chat on WhatsApp', 'Add your number with the country code, digits only: https://wa.me/919876543210'],
+                    ['instagram', 'https://instagram.com/', 'Instagram', 'Add your username after instagram.com/'],
+                    ['facebook', 'https://facebook.com/', 'Facebook', 'Add your page name after facebook.com/'],
+                    ['messenger', 'https://m.me/', 'Message us', 'Add your page username after m.me/'],
+                    ['youtube', 'https://youtube.com/@', 'YouTube', 'Add your channel handle after @'],
+                    ['tiktok', 'https://tiktok.com/@', 'TikTok', 'Add your username after @'],
+                    ['x', 'https://x.com/', 'X', 'Add your username after x.com/'],
+                    ['threads', 'https://threads.net/@', 'Threads', 'Add your username after @'],
+                    ['telegram', 'https://t.me/', 'Telegram', 'Add your username or channel after t.me/'],
+                    ['snapchat', 'https://snapchat.com/add/', 'Snapchat', 'Add your username after /add/'],
+                    ['linkedin', 'https://linkedin.com/in/', 'LinkedIn', 'Add your profile name after /in/ (or use /company/ for a business page)'],
+                    ['pinterest', 'https://pinterest.com/', 'Pinterest', 'Add your username after pinterest.com/'],
+                    ['discord', 'https://discord.gg/', 'Join our Discord', 'Add your invite code after discord.gg/'],
+                    ['spotify', 'https://open.spotify.com/', 'Listen on Spotify', 'Paste your Spotify share link'],
+                    ['googlemaps', 'https://maps.app.goo.gl/', 'Find us on Google Maps', 'Paste the share link from Google Maps'],
+                    ['email', 'mailto:', 'Email us', 'Add your email address after mailto:'],
+                    ['phone', 'tel:+', 'Call us', 'Add your number with the country code after tel:+'],
+                ];
+                ?>
+                <div class="field" data-hide-for="header">
+                    <label>Quick add an app</label>
+                    <div class="lp-apps">
+                        <?php foreach ($quick as [$key, $prefix, $defTitle, $hint]): $color = link_icon_color($key); ?>
+                            <button type="button" class="lp-app" title="<?php echo e(link_icon_label($key)); ?>" aria-label="<?php echo e(link_icon_label($key)); ?>"
+                                data-prefix="<?php echo e($prefix); ?>" data-title="<?php echo e($defTitle); ?>" data-hint="<?php echo e($hint); ?>"
+                                <?php if ($color !== ''): ?>style="background:<?php echo e($color); ?>;color:<?php echo e(link_on_color($color)); ?>"<?php endif; ?>><?php echo link_icon_svg($key, 20); ?></button>
+                        <?php endforeach; ?>
+                    </div>
+                    <p class="form-hint" id="lpAppHint">Pick an app to fill in the start of its link.</p>
+                </div>
+
                 <div class="form-row">
                     <div class="field">
                         <label id="lpTitleLabel">Title *</label>
-                        <input type="text" name="title" maxlength="150" value="<?php echo e($item['title'] ?? ''); ?>" placeholder="e.g. Chat on WhatsApp">
+                        <input type="text" id="lpTitle" name="title" maxlength="150" value="<?php echo e($item['title'] ?? ''); ?>" placeholder="e.g. Chat on WhatsApp">
                     </div>
                     <div class="field" data-hide-for="header">
                         <label>Link *</label>
-                        <input type="text" name="url" maxlength="1000" value="<?php echo e($item['url'] ?? ''); ?>" placeholder="https://wa.me/15551234567">
+                        <input type="text" id="lpUrlInput" name="url" maxlength="1000" value="<?php echo e($item['url'] ?? ''); ?>" placeholder="https://wa.me/15551234567">
                         <p class="form-hint">Any web address, or <code>mailto:you@example.com</code> or <code>tel:+15551234567</code>. The icon is picked from the link (WhatsApp, Instagram, YouTube, Maps ...).</p>
                     </div>
                 </div>
@@ -748,6 +791,20 @@ $styles = link_item_styles();
                 }
                 select.addEventListener('change', update);
                 update();
+
+                var urlInput = document.getElementById('lpUrlInput');
+                var titleInput = document.getElementById('lpTitle');
+                document.querySelectorAll('.lp-app').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        urlInput.value = btn.getAttribute('data-prefix');
+                        if (select.value !== 'social' && titleInput.value.trim() === '') {
+                            titleInput.value = btn.getAttribute('data-title');
+                        }
+                        document.getElementById('lpAppHint').textContent = btn.getAttribute('data-hint');
+                        urlInput.focus();
+                        urlInput.setSelectionRange(urlInput.value.length, urlInput.value.length);
+                    });
+                });
             })();
         </script>
 
