@@ -116,7 +116,7 @@ $description = 'Put all your links on one page: WhatsApp, website, Instagram, me
                 <form class="claim" action="admin/signup.php" method="get">
                     <span class="pre"><?php echo e($host); ?>/</span>
                     <input type="text" name="slug" placeholder="yourname" maxlength="60" pattern="[a-z0-9][a-z0-9\-]*[a-z0-9]" aria-label="Your link" autocapitalize="none" spellcheck="false">
-                    <button class="btn primary" type="submit">Claim my link</button>
+                    <button class="btn primary" type="submit">Claim</button>
                 </form>
                 <p class="note">Free. No credit card. Ready in a minute.</p>
             </div>
