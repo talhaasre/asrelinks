@@ -65,7 +65,8 @@ function setting_defaults()
         'stats_days_kept' => '730',      // older stats are removed automatically
         'allow_signup' => '0',           // let visitors create their own account
         'require_verification' => '1',   // new accounts must confirm their email first
-        'max_pages' => '3',              // pages each normal user may create (0 = no limit)
+        'max_pages' => '1',              // pages (profiles) each normal user may create (0 = no limit)
+        'max_links' => '20',             // links on each page of a normal user (0 = no limit)
         'users_can_hide_branding' => '0', // let normal users switch off the footer credit
         'mail_from' => '',               // sender address for account emails, e.g. no-reply@example.com
     ];
@@ -197,6 +198,44 @@ function require_login()
         exit('Your session expired or the request could not be verified. Go back, reload the page and try again.');
     }
     return $user;
+}
+
+/**
+ * The sign-in and sign-up screens, opened while someone is already signed in
+ * in this browser: say who, instead of silently opening their dashboard.
+ * Otherwise an admin who tests a client account in the same browser lands
+ * on the admin dashboard and thinks the client can see everything.
+ */
+function auth_already_signed_in($next = 'login')
+{
+    $user = current_user();
+    $pageTitle = 'Already signed in';
+    require __DIR__ . '/auth_header.php';
+    $who = $user['email'] ?: $user['username'];
+    echo '<h1 class="auth-title">You are already signed in</h1>'
+        . '<div class="alert ok">This browser is signed in as <strong>' . e($who) . '</strong>'
+        . ($user['role'] === 'admin' ? ' (admin)' : '') . '.</div>'
+        . '<a class="btn primary block" href="' . ($user['role'] === 'admin' ? 'dashboard.php' : 'index.php') . '">Open my dashboard</a>'
+        . '<form method="post" action="logout.php?next=' . ($next === 'signup' ? 'signup' : 'login') . '" style="margin-top:10px;">'
+        . csrf_field()
+        . '<button type="submit" class="btn block">Sign out and ' . ($next === 'signup' ? 'create a new account' : 'use another account') . '</button></form>'
+        . '<p class="auth-links">Testing a client account? Use a private window, so you stay signed in as admin here.</p>';
+    require __DIR__ . '/auth_footer.php';
+    exit;
+}
+
+/**
+ * How many pages or links ($what = 'pages' or 'links') this user may have.
+ * 0 means no limit. The admin has no limit; a per-user value set on the
+ * Users screen wins over the site setting.
+ */
+function user_limit(array $user, $what)
+{
+    if ($user['role'] === 'admin') {
+        return 0;
+    }
+    $own = $user['max_' . $what] ?? null;
+    return max(0, (int) ($own !== null && $own !== '' ? $own : setting('max_' . $what)));
 }
 
 /** Super-admin only screens. */

@@ -11,7 +11,7 @@ lp_start_session();
 security_headers();
 lp_upgrade_if_needed();
 if (is_logged_in() && current_user()) {
-    redirect('index.php');
+    auth_already_signed_in('login');
 }
 
 $pdo = db();
@@ -59,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $pdo->prepare("UPDATE $TU SET last_login_at = NOW() WHERE id = ?")->execute([$user['id']]);
                 login_user($user);
-                redirect('index.php');
+                redirect($user['role'] === 'admin' ? 'dashboard.php' : 'index.php');
             }
         } else {
             $pdo->prepare("INSERT INTO $TA (ip) VALUES (?)")->execute([$ip]);

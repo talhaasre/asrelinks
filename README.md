@@ -18,7 +18,8 @@ everything from a simple admin panel.
 
 ## Features
 
-- **Your own link-in-bio service (optional):** free sign-up with email confirmation, password reset by email, a page limit per user, a landing page with a "claim your link" box, and an admin Users screen to block, confirm or delete accounts. Users can delete their own account.
+- **Your own link-in-bio service (optional):** free sign-up with email confirmation and password reset by email, and a landing page with a "claim your link" box. Each member gets one profile page (you can allow more) with up to 20 links (you can change it, also per member). Members only ever see their own page and its stats. Users can delete their own account.
+- **Admin dashboard:** accounts, pages, links, views and clicks across the whole site, a 14-day chart, top pages and the newest sign-ups. The Users screen shows every account with its page, links, views and clicks, and lets you set its own limits, confirm its email, block it or delete it.
 - **Unlimited link pages**, each at its own short link (`/sunrise-bakery`), with a profile picture or logo, cover banner, bio and a share button.
 - **Four kinds of items:** buttons (with an optional thumbnail), large featured cards with an image, a row of social icons, and section headings.
 - **40+ app icons in their own colours:** WhatsApp, Instagram, Facebook, Messenger, YouTube, TikTok, X, Threads, Telegram, Snapchat, LinkedIn, Pinterest, Signal, Discord, WeChat, LINE, Viber, Spotify, Google Maps and more. Paste a link and the right icon appears, or use the "quick add" buttons. Prefer a calmer look? Switch a page to icons that match its theme.
@@ -33,9 +34,13 @@ everything from a simple admin panel.
 
 ## Screenshots
 
-| Sign-up landing page | Users (admin) |
+| Admin dashboard | Users (admin) |
 | --- | --- |
-| ![Landing page](docs/screenshots/landing.png) | ![Users](docs/screenshots/admin-users.png) |
+| ![Admin dashboard](docs/screenshots/admin-dashboard.png) | ![Users](docs/screenshots/admin-users.png) |
+
+| Sign-up landing page | One member, with their limits |
+| --- | --- |
+| ![Landing page](docs/screenshots/landing.png) | ![Member details](docs/screenshots/admin-user.png) |
 
 | Page editor with QR code | Click stats |
 | --- | --- |
@@ -80,7 +85,7 @@ The file names start with `asrelinks-`, so they can share a `private` folder tha
 
 1. In the installer, tick **Let visitors sign up** (or later, in *Settings → Sign-up*).
 2. In *Settings*, set **Send account emails from** to an address on your own domain, such as `no-reply@yourdomain.com`, and click **Send me a test email**. Sign-up confirmations and password resets use PHP's `mail()`, which Hostinger and most shared hosts support. Creating that mailbox in your hosting panel helps keep emails out of spam.
-3. Choose how many pages each user may create, and whether users may switch off the footer credit.
+3. Choose how many pages each user may create (1 by default), how many links each page may have (20 by default), and whether users may switch off the footer credit. You can give a single member different limits on the Users screen.
 
 Your home address then shows a landing page where visitors claim a link like `yourdomain.com/their-name`. Pages of blocked accounts, and of accounts that have not confirmed their email, stay offline.
 
@@ -125,7 +130,7 @@ Then open `http://localhost:8000/install.php`. You need a local MySQL or MariaDB
 | `/<slug>` | Shows the link page (`page.php`). |
 | `/<slug>/go/<id>` | Counts the click, then redirects to that link. The destination is read from the database, never from the address. |
 | `/media.php?f=...` | Serves uploaded images, after checking they are real images. |
-| `/admin/` | The dashboard: each user's own pages, and for the admin also Users and Settings. |
+| `/admin/` | Members go straight to their own page. The admin gets the Dashboard, all pages, Users and Settings. |
 | `/admin/signup.php` | Free sign-up, when it is switched on. |
 | `/install.php` | The one-time installer. |
 
@@ -152,7 +157,7 @@ Upgrading from 1.0: your existing admin becomes the super-admin and keeps all pa
 
 **Can I remove the footer credit?** Pages show "Powered by Asresoft.com" at the bottom by default. You can untick "Show the footer credit" on a page, or change the text in *Settings*. Keeping it is a nice way to support the project.
 
-**Is there a limit on pages or links?** No.
+**Is there a limit on pages or links?** Not for the admin. Members get 1 page with up to 20 links by default; change both in *Settings*, or for one member on the Users screen.
 
 **Why are my own visits not counted?** Visits from search engines, link previews (WhatsApp, Facebook, Telegram), command-line tools and headless browsers are skipped, so the numbers reflect real people.
 
