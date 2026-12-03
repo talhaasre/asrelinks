@@ -11,7 +11,7 @@ lp_start_session();
 security_headers();
 lp_upgrade_if_needed();
 if (is_logged_in() && current_user()) {
-    redirect('index.php');
+    auth_already_signed_in('signup');
 }
 if (setting('allow_signup') !== '1') {
     lp_fail('Sign-up is closed on this site. <a href="login.php">Sign in</a> if you already have an account.', 403);
@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([$userId]);
                 login_user($stmt->fetch());
                 flash('Welcome! Your page is ready. Add your first links below.');
-                redirect('index.php?action=page&id=' . $pageId);
+                redirect('index.php?action=links&id=' . $pageId);
             }
         }
     }

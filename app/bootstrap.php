@@ -7,7 +7,7 @@ if (defined('LP_ROOT')) {
     return;
 }
 
-define('LP_VERSION', '1.1.1');
+define('LP_VERSION', '1.2.0');
 define('LP_ROOT', dirname(__DIR__));
 // Config and uploads live in a "private" folder that the web server never
 // serves, so they survive updates and can't be downloaded. On shared hosting

@@ -6,4 +6,4 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_valid()) {
     $_SESSION = [];
     session_destroy();
 }
-redirect('login.php');
+redirect(($_GET['next'] ?? '') === 'signup' ? 'signup.php' : 'login.php');

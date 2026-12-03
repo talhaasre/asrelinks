@@ -35,8 +35,19 @@ function links_page_quota(PDO $pdo)
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM " . t('pages') . " WHERE user_id = ?");
     $stmt->execute([(int) $currentUser['id']]);
     $count = (int) $stmt->fetchColumn();
-    $max = (int) setting('max_pages');
-    return [$count, $max, $isAdmin || $max <= 0 || $count < $max];
+    $max = user_limit($currentUser, 'pages');
+    return [$count, $max, $max <= 0 || $count < $max];
+}
+
+/** Links on a page (headings don't count), the limit, and whether one more fits. */
+function links_link_quota(PDO $pdo, $pageId)
+{
+    global $currentUser;
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM " . t('items') . " WHERE page_id = ? AND style <> 'header'");
+    $stmt->execute([(int) $pageId]);
+    $count = (int) $stmt->fetchColumn();
+    $max = user_limit($currentUser, 'links');
+    return [$count, $max, $max <= 0 || $count < $max];
 }
 
 function links_find_item(PDO $pdo, $pageId, $itemId)
@@ -95,7 +106,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $error = '';
         if (!$existing && !links_page_quota($pdo)[2]) {
-            flash_error('You have reached the limit of ' . (int) setting('max_pages') . ' pages on this site.');
+            $max = links_page_quota($pdo)[1];
+            flash_error($max === 1 ? 'Your account has one link page. Edit it below.' : 'You have reached the limit of ' . $max . ' pages on this site.');
             links_redirect('index.php');
         }
         if ($pageId > 0 && !$existing) {
@@ -131,7 +143,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ->execute([(int) $currentUser['id'], $slug, $title, $bio, $avatar, $cover, $theme, $accent, $shape, $iconStyle, $showShare, $showBranding, $isActive]);
             $pageId = (int) $pdo->lastInsertId();
         }
-        links_redirect('index.php?action=page&id=' . $pageId . '&msg=saved');
+        links_redirect('index.php?action=' . ($existing ? 'page' : 'links') . '&id=' . $pageId . '&msg=' . ($existing ? 'saved' : 'created'));
     }
 
     $page = links_find_page($pdo, $pageId);
@@ -164,6 +176,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $endsAt = links_datetime($_POST['ends_at'] ?? '');
 
         $back = 'index.php?action=item&id=' . $pageId . ($item ? '&item=' . $itemId : '');
+        if (!$item && $style !== 'header') {
+            [, $maxLinks, $canAdd] = links_link_quota($pdo, $pageId);
+            if (!$canAdd) {
+                flash_error('This page has reached its limit of ' . $maxLinks . ' links. Delete a link to add a new one.');
+                links_redirect('index.php?action=links&id=' . $pageId);
+            }
+        }
         if ($style !== 'social' && $title === '') {
             flash_error('Please enter a title.');
             links_redirect($back);
@@ -188,18 +207,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("INSERT INTO $TI (page_id, style, title, description, url, image, highlight, is_active, starts_at, ends_at, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                 ->execute([$pageId, $style, $title, $description, $url, $image, $highlight, $isActive, $startsAt, $endsAt, (int) $next->fetchColumn()]);
         }
-        links_redirect('index.php?action=page&id=' . $pageId . '&msg=item_saved');
+        links_redirect('index.php?action=links&id=' . $pageId . '&msg=item_saved');
     }
 
     $item = links_find_item($pdo, $pageId, (int) ($_POST['item'] ?? 0));
     if (!$item) {
-        links_redirect('index.php?action=page&id=' . $pageId);
+        links_redirect('index.php?action=links&id=' . $pageId);
     }
 
     if ($op === 'delete_item') {
         delete_upload((string) $item['image']);
         $pdo->prepare("DELETE FROM $TI WHERE id = ?")->execute([$item['id']]);
-        links_redirect('index.php?action=page&id=' . $pageId . '&msg=item_deleted');
+        links_redirect('index.php?action=links&id=' . $pageId . '&msg=item_deleted');
     }
 
     if ($op === 'remove_item_image') {
@@ -210,7 +229,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($op === 'toggle_item') {
         $pdo->prepare("UPDATE $TI SET is_active = 1 - is_active WHERE id = ?")->execute([$item['id']]);
-        links_redirect('index.php?action=page&id=' . $pageId);
+        links_redirect('index.php?action=links&id=' . $pageId);
     }
 
     if ($op === 'move_item') {
@@ -227,7 +246,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         foreach ($ids as $i => $id) {
             $set->execute([($i + 1) * 10, $id]);
         }
-        links_redirect('index.php?action=page&id=' . $pageId . '#items');
+        links_redirect('index.php?action=links&id=' . $pageId . '#items');
     }
 
     links_redirect('index.php');
@@ -237,15 +256,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
  * Data for the screens
  * ------------------------------------------------------------------------ */
 
+if (!$isAdmin && $pageId === 0 && in_array($action, ['stats', 'links'], true)) {
+    $first = $pdo->prepare("SELECT id FROM $TP WHERE user_id = ? ORDER BY id LIMIT 1");
+    $first->execute([(int) $currentUser['id']]);
+    $pageId = (int) $first->fetchColumn();
+}
 $page = $pageId > 0 ? links_find_page($pdo, $pageId) : null;
-if ((in_array($action, ['item', 'stats'], true) || ($action === 'page' && $pageId > 0)) && !$page) {
+if ((in_array($action, ['item', 'stats', 'links'], true) || ($action === 'page' && $pageId > 0)) && !$page) {
     links_redirect('index.php');
 }
 $item = ($action === 'item' && $itemId > 0) ? links_find_item($pdo, $pageId, $itemId) : null;
+$linkQuota = $page ? links_link_quota($pdo, $page['id']) : [0, 0, true];
+
+// A normal user with one page (the usual case) goes straight to it.
+if ($action === 'list' && !$isAdmin) {
+    $own = $pdo->prepare("SELECT id FROM $TP WHERE user_id = ? ORDER BY id");
+    $own->execute([(int) $currentUser['id']]);
+    $ownIds = $own->fetchAll(PDO::FETCH_COLUMN);
+    if (count($ownIds) === 0) {
+        links_redirect('index.php?action=page');
+    }
+    if (count($ownIds) === 1 && !links_page_quota($pdo)[2]) {
+        $m = (string) ($_GET['msg'] ?? '');
+        links_redirect('index.php?action=links&id=' . (int) $ownIds[0] . ($m !== '' ? '&msg=' . rawurlencode($m) : ''));
+    }
+}
+if ($action === 'page' && !$page && !links_page_quota($pdo)[2]) {
+    links_redirect('index.php');
+}
+if ($action === 'item' && !$item && !$linkQuota[2]) {
+    flash_error('This page has reached its limit of ' . $linkQuota[1] . ' links. Delete a link to add a new one.');
+    links_redirect('index.php?action=links&id=' . (int) $page['id']);
+}
 
 $msg = (string) ($_GET['msg'] ?? '');
 $messages = [
     'saved' => 'Page saved.',
+    'created' => 'Your page is ready. Add your first links below.',
     'deleted' => 'Page deleted.',
     'item_saved' => 'Link saved.',
     'item_deleted' => 'Link deleted.',
@@ -264,10 +311,10 @@ if ($action === 'list') {
             : 'WHERE p.user_id = ' . (int) $currentUser['id']) . "
         ORDER BY p.id DESC";
     $pages = $pdo->query($pagesSql)->fetchAll();
-    $quota = links_page_quota($pdo);
 }
+$quota = links_page_quota($pdo);
 
-if ($action === 'page' && $page) {
+if ($action === 'links') {
     $stmt = $pdo->prepare("
         SELECT i.*,
                (SELECT COUNT(*) FROM $TE e WHERE e.item_id = i.id AND e.event = 'click') AS clicks
@@ -318,37 +365,42 @@ if ($action === 'stats') {
     $devices = $q->fetchAll();
 }
 
-$pageTitle = 'Link Pages';
+// Top bar: where we are. A member with one page never sees the page list.
+$listCrumb = ($isAdmin || $quota[1] !== 1) ? [['Link pages', 'index.php']] : [];
+$crumbs = [];
+if ($action === 'list') {
+    $pageTitle = 'Link pages';
+} elseif ($action === 'page' && !$page) {
+    $crumbs = $listCrumb;
+    $pageTitle = 'New page';
+} elseif ($action === 'page' || $action === 'links') {
+    $crumbs = ($isAdmin || $quota[1] !== 1) ? array_merge($listCrumb, [[$page['title'], 'index.php?action=links&id=' . (int) $page['id']]]) : [];
+    $pageTitle = $action === 'page' ? 'Page settings' : ($crumbs ? 'Links' : 'My links');
+} elseif ($action === 'item') {
+    $crumbs = array_merge($listCrumb, [[$page['title'], 'index.php?action=links&id=' . (int) $page['id']]]);
+    $pageTitle = $item ? 'Edit link' : 'Add link';
+} else {
+    $crumbs = array_merge($listCrumb, [[$page['title'], 'index.php?action=links&id=' . (int) $page['id']]]);
+    $pageTitle = 'Stats';
+}
 require __DIR__ . '/../app/admin_header.php';
 
 $styles = link_item_styles();
 ?>
-    <style>
-        .lp-muted { color: var(--text-muted); font-size: 13px; }
-        .lp-pad { padding: 0 24px 24px; }
-        .lp-url { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-        .lp-url code { background: var(--bg-card); padding: 6px 10px; border-radius: 6px; font-size: 13px; word-break: break-all; }
-        .lp-inline { display: inline; }
-        .lp-inline button { cursor: pointer; }
-        .lp-icon-btn { background: transparent; border: 1px solid var(--border-color); color: var(--text-primary); border-radius: 6px; padding: 4px 9px; font-size: 13px; }
-        .lp-thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; display: block; }
-        .lp-ico { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; background: var(--bg-card); }
-        .lp-off td { opacity: .5; }
-        .lp-bar { height: 8px; background: var(--primary-blue); border-radius: 4px; min-width: 2px; }
-        .lp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; padding: 0 24px 16px; }
-        .lp-kpi { background: var(--bg-card); border-radius: 10px; padding: 14px 16px; }
-        .lp-kpi b { display: block; font-size: 24px; }
-        .lp-grid { display: grid; grid-template-columns: 1fr 260px; gap: 24px; }
-        @media (max-width: 860px) { .lp-grid { grid-template-columns: 1fr; } }
-        .lp-qr { background: #fff; padding: 0; border-radius: 10px; display: inline-block; }
-        .lp-qr img, .lp-qr canvas { display: block; }
-        .lp-table-wrap { overflow-x: auto; }
-    </style>
 
     <div class="container" style="padding-top:32px; padding-bottom:60px;">
         <?php if (isset($messages[$msg])): ?>
             <div class="alert alert-success"><?php echo e($messages[$msg]); ?></div>
         <?php endif; ?>
+
+<?php if ($page && in_array($action, ['links', 'page', 'stats'], true) && ($isAdmin || $quota[1] !== 1)): // members with one page use the sidebar ?>
+        <nav class="tabs">
+            <?php foreach (['links' => 'Links', 'page' => 'Page settings', 'stats' => 'Stats'] as $tab => $tabLabel): ?>
+                <a href="index.php?action=<?php echo $tab; ?>&id=<?php echo (int) $page['id']; ?>" class="<?php echo $action === $tab ? 'active' : ''; ?>"><?php echo e($tabLabel); ?></a>
+            <?php endforeach; ?>
+            <a href="<?php echo e(link_page_url($page['slug'])); ?>" target="_blank" rel="noopener" class="tab-out">/<?php echo e($page['slug']); ?> ↗</a>
+        </nav>
+<?php endif; ?>
 
 <?php if ($action === 'list'): ?>
 
@@ -367,7 +419,7 @@ $styles = link_item_styles();
                     <?php endif; ?>
                 </div>
             </div>
-            <p class="lp-muted" style="padding:0 24px;">
+            <p class="lp-muted" style="padding:14px 20px; margin:0;">
                 One short link that opens a page with all your links: WhatsApp, website, Instagram, catalogues, offers and more.
                 Put it in a bio, on a visiting card or in an ad. Every visit and click is counted.
             </p>
@@ -398,9 +450,10 @@ $styles = link_item_styles();
                                 <td><?php echo (int) $p['link_count']; ?></td>
                                 <td><?php echo (int) $p['views_30']; ?></td>
                                 <td><?php echo (int) $p['clicks_30']; ?></td>
-                                <td><?php echo $p['is_active'] ? '<span class="badge">Live</span>' : '<span class="badge" style="background:#444;">Off</span>'; ?></td>
+                                <td><?php echo $p['is_active'] ? '<span class="badge">Live</span>' : '<span class="badge grey">Off</span>'; ?></td>
                                 <td style="white-space:nowrap;">
-                                    <a href="index.php?action=page&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Edit</a>
+                                    <a href="index.php?action=links&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Links</a>
+                                    <a href="index.php?action=page&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Settings</a>
                                     <a href="index.php?action=stats&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Stats</a>
                                 </td>
                             </tr>
@@ -415,8 +468,8 @@ $styles = link_item_styles();
 
         <div class="admin-card">
             <div class="admin-card-header">
-                <h3><?php echo $page ? 'Edit Link Page' : 'New Link Page'; ?></h3>
-                <a href="index.php" class="btn btn-outline-sm">← All Link Pages</a>
+                <h3><?php echo $page ? 'Page settings' : 'New link page'; ?></h3>
+                <?php if (!$page && ($isAdmin || $quota[1] !== 1)): ?><a href="index.php" class="btn btn-outline-sm">← All Link Pages</a><?php endif; ?>
             </div>
 
             <div class="lp-pad">
@@ -499,20 +552,9 @@ $styles = link_item_styles();
 
             <?php if ($page): ?>
                 <aside>
-                    <p class="lp-muted" style="margin-bottom:6px;">Short link</p>
-                    <div class="lp-url" style="margin-bottom:10px;">
-                        <code id="lpUrl"><?php echo e(link_page_url($page['slug'])); ?></code>
-                    </div>
-                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
-                        <button type="button" class="btn btn-outline-sm" id="lpCopy">Copy link</button>
-                        <a href="<?php echo e(link_page_url($page['slug'])); ?>" target="_blank" rel="noopener" class="btn btn-outline-sm">Open ↗</a>
-                        <a href="index.php?action=stats&id=<?php echo (int) $page['id']; ?>" class="btn btn-outline-sm">Stats</a>
-                    </div>
-                    <p class="lp-muted" style="margin-bottom:6px;">QR code (for print, cards and stands)</p>
-                    <div class="lp-qr" id="lpQr"></div>
-                    <div style="margin-top:8px;"><button type="button" class="btn btn-outline-sm" id="lpQrDl">Download QR (PNG)</button></div>
+                    <p class="lp-muted" style="margin-bottom:6px;">Images on this page</p>
                     <?php if ($page['avatar'] !== '' || $page['cover'] !== ''): ?>
-                        <div style="margin-top:18px; display:flex; gap:12px; flex-wrap:wrap;">
+                        <div style="display:flex; gap:12px; flex-wrap:wrap;">
                             <?php foreach (['avatar' => 'profile picture', 'cover' => 'cover banner'] as $field => $label): if ($page[$field] === '') continue; ?>
                                 <form method="POST" class="lp-inline" action="index.php?id=<?php echo (int) $page['id']; ?>" onsubmit="return confirm('Remove the <?php echo e($label); ?>?')">
                                     <?php echo csrf_field(); ?>
@@ -524,6 +566,7 @@ $styles = link_item_styles();
                             <?php endforeach; ?>
                         </div>
                     <?php endif; ?>
+                    <?php if ($page['avatar'] === '' && $page['cover'] === ''): ?><p class="lp-muted">No profile picture or cover yet. Upload them on the left.</p><?php endif; ?>
                 </aside>
             <?php endif; ?>
             </div>
@@ -531,10 +574,44 @@ $styles = link_item_styles();
         </div>
 
         <?php if ($page): ?>
-            <div class="admin-card" id="items">
+            <div class="admin-card">
+                <div class="admin-card-header"><h3>Delete this page</h3></div>
+                <form method="POST" class="lp-pad" action="index.php?id=<?php echo (int) $page['id']; ?>" onsubmit="return confirm('Delete this page, all its links, images and stats? This cannot be undone.')">
+                    <?php echo csrf_field(); ?>
+                    <input type="hidden" name="op" value="delete_page">
+                    <p class="lp-muted" style="margin-bottom:10px;">Removes the page, its links, uploaded images and stats. The short link will stop working. To hide it for a while instead, untick "Page is live".</p>
+                    <button type="submit" class="btn btn-danger-sm">Delete Page</button>
+                </form>
+            </div>
+
+        <?php endif; ?>
+
+<?php elseif ($action === 'links'): ?>
+
+        <div class="admin-card">
+            <div class="lp-share">
+                <div class="lp-qr" id="lpQr"></div>
+                <div style="min-width:0; flex:1;">
+                    <p class="lp-muted" style="margin:0 0 6px;">Your short link<?php echo $page['is_active'] ? '' : ' <span class="badge grey">Page is off</span>'; ?></p>
+                    <div class="lp-url" style="margin-bottom:12px;"><code id="lpUrl" style="font-size:15px;"><?php echo e(link_page_url($page['slug'])); ?></code></div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-outline-sm" id="lpCopy">Copy link</button>
+                        <a href="<?php echo e(link_page_url($page['slug'])); ?>" target="_blank" rel="noopener" class="btn btn-outline-sm">Open page ↗</a>
+                        <button type="button" class="btn btn-outline-sm" id="lpQrDl">Download QR (PNG)</button>
+                    </div>
+                    <p class="lp-muted" style="margin:10px 0 0;">Put the link in your bio, or print the QR code on menus, cards and stands.</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="admin-card" id="items">
                 <div class="admin-card-header">
-                    <h3>Links on this page</h3>
-                    <a href="index.php?action=item&id=<?php echo (int) $page['id']; ?>" class="btn btn-primary">+ Add Link</a>
+                    <h3>Links on this page <span class="lp-muted" style="font-weight:400;"><?php echo (int) $linkQuota[0]; ?><?php echo $linkQuota[1] ? ' of ' . (int) $linkQuota[1] : ''; ?></span></h3>
+                    <?php if ($linkQuota[2]): ?>
+                        <a href="index.php?action=item&id=<?php echo (int) $page['id']; ?>" class="btn btn-primary">+ Add Link</a>
+                    <?php else: ?>
+                        <span class="badge warn">Link limit reached</span>
+                    <?php endif; ?>
                 </div>
 
                 <?php if (empty($items)): ?>
@@ -612,15 +689,6 @@ $styles = link_item_styles();
                 <?php endif; ?>
             </div>
 
-            <div class="admin-card">
-                <div class="admin-card-header"><h3>Delete this page</h3></div>
-                <form method="POST" class="lp-pad" action="index.php?id=<?php echo (int) $page['id']; ?>" onsubmit="return confirm('Delete this page, all its links, images and stats? This cannot be undone.')">
-                    <?php echo csrf_field(); ?>
-                    <input type="hidden" name="op" value="delete_page">
-                    <p class="lp-muted" style="margin-bottom:10px;">Removes the page, its links, uploaded images and stats. The short link will stop working. To hide it for a while instead, untick "Page is live".</p>
-                    <button type="submit" class="btn btn-danger-sm">Delete Page</button>
-                </form>
-            </div>
 
             <script src="../assets/qrcode-generator-1.4.4.js"></script>
             <script>
@@ -653,7 +721,7 @@ $styles = link_item_styles();
                         return c;
                     }
                     var preview = draw(200);
-                    preview.style.width = preview.style.height = '180px';
+                    preview.style.width = preview.style.height = '120px';
                     document.getElementById('lpQr').appendChild(preview);
                     document.getElementById('lpQrDl').addEventListener('click', function () {
                         var a = document.createElement('a');
@@ -663,7 +731,6 @@ $styles = link_item_styles();
                     });
                 })();
             </script>
-        <?php endif; ?>
 
 <?php elseif ($action === 'item'): ?>
 
@@ -671,7 +738,7 @@ $styles = link_item_styles();
         <div class="admin-card">
             <div class="admin-card-header">
                 <h3><?php echo $item ? 'Edit Link' : 'Add Link'; ?> <span class="lp-muted">on <?php echo e($page['title']); ?></span></h3>
-                <a href="index.php?action=page&id=<?php echo (int) $page['id']; ?>#items" class="btn btn-outline-sm">← Back to Page</a>
+                <a href="index.php?action=links&id=<?php echo (int) $page['id']; ?>#items" class="btn btn-outline-sm">← Back to links</a>
             </div>
 
             <form method="POST" enctype="multipart/form-data" class="lp-pad" action="index.php?id=<?php echo (int) $page['id']; ?>&item=<?php echo (int) ($item['id'] ?? 0); ?>">
@@ -817,7 +884,7 @@ $styles = link_item_styles();
                     <?php foreach ([7, 30, 90, 365] as $d): ?>
                         <a href="index.php?action=stats&id=<?php echo (int) $page['id']; ?>&days=<?php echo $d; ?>" class="btn <?php echo $d === $days ? 'btn-primary' : 'btn-outline-sm'; ?>"><?php echo $d === 365 ? '1 year' : $d . ' days'; ?></a>
                     <?php endforeach; ?>
-                    <a href="index.php?action=page&id=<?php echo (int) $page['id']; ?>" class="btn btn-outline-sm">← Edit Page</a>
+                    <a href="index.php?action=links&id=<?php echo (int) $page['id']; ?>" class="btn btn-outline-sm">← Links</a>
                 </div>
             </div>
 
@@ -826,7 +893,7 @@ $styles = link_item_styles();
                 <div class="lp-kpi"><span class="lp-muted">Link clicks</span><b><?php echo $totals['click']; ?></b></div>
                 <div class="lp-kpi"><span class="lp-muted">Click rate</span><b><?php echo $totals['view'] ? round($totals['click'] / $totals['view'] * 100) . '%' : '—'; ?></b></div>
             </div>
-            <p class="lp-muted" style="padding:0 24px 16px;">Search engines and link previews (WhatsApp, Facebook) are not counted. Visits from inside apps like Instagram often show as "Direct / app".</p>
+            <p class="lp-muted" style="padding:0 20px 16px; margin:0;">Search engines and link previews (WhatsApp, Facebook) are not counted. Visits from inside apps like Instagram often show as "Direct / app".</p>
         </div>
 
         <div class="admin-card">

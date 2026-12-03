@@ -42,7 +42,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         setting_save('allow_signup', isset($_POST['allow_signup']) ? '1' : '0');
         setting_save('require_verification', isset($_POST['require_verification']) ? '1' : '0');
         setting_save('users_can_hide_branding', isset($_POST['users_can_hide_branding']) ? '1' : '0');
-        setting_save('max_pages', (string) min(1000, max(0, (int) ($_POST['max_pages'] ?? 3))));
+        setting_save('max_pages', (string) min(1000, max(0, (int) ($_POST['max_pages'] ?? 1))));
+        setting_save('max_links', (string) min(1000, max(0, (int) ($_POST['max_links'] ?? 20))));
         setting_save('mail_from', $mailFrom);
         flash('Settings saved.');
         redirect('settings.php');
@@ -164,8 +165,15 @@ $check = function ($key) {
                     <div class="field">
                         <label>Pages per user</label>
                         <input type="number" name="max_pages" min="0" max="1000" value="<?php echo e(setting('max_pages')); ?>">
-                        <p class="form-hint">0 means no limit. The admin has no limit.</p>
+                        <p class="form-hint">Usually 1: one profile page per account. 0 means no limit.</p>
                     </div>
+                    <div class="field">
+                        <label>Links per page</label>
+                        <input type="number" name="max_links" min="0" max="1000" value="<?php echo e(setting('max_links')); ?>">
+                        <p class="form-hint">0 means no limit. Admins have no limits, and you can change them per user on the Users screen.</p>
+                    </div>
+                </div>
+                <div class="form-row">
                     <div class="field">
                         <label>Send account emails from</label>
                         <input type="email" name="mail_from" maxlength="190" value="<?php echo e(setting('mail_from')); ?>" placeholder="no-reply@<?php echo e(preg_replace('/^www\./', '', (string) parse_url(site_url(), PHP_URL_HOST))); ?>">
