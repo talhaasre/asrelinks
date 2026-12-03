@@ -42,9 +42,9 @@ everything from a simple admin panel.
 | --- | --- |
 | ![Landing page](docs/screenshots/landing.png) | ![Member details](docs/screenshots/admin-user.png) |
 
-| Page editor with QR code | Click stats |
+| Links of a page, with its QR code | Click stats |
 | --- | --- |
-| ![Page editor](docs/screenshots/admin-editor.png) | ![Stats](docs/screenshots/admin-stats.png) |
+| ![Links of a page](docs/screenshots/admin-editor.png) | ![Stats](docs/screenshots/admin-stats.png) |
 
 | Adding a link | All pages |
 | --- | --- |

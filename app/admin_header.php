@@ -17,9 +17,19 @@ if ($meAdmin) {
         ['settings.php', 'Settings', 'gear', $current === 'settings.php'],
     ];
 } else {
+    // The member's page: the one open now, or their first one.
+    $navPageId = isset($page['id']) ? (int) $page['id'] : 0;
+    if (!$navPageId) {
+        $navStmt = db()->prepare("SELECT id FROM " . t('pages') . " WHERE user_id = ? ORDER BY id LIMIT 1");
+        $navStmt->execute([(int) $me['id']]);
+        $navPageId = (int) $navStmt->fetchColumn();
+    }
+    $navQ = $navPageId ? '&id=' . $navPageId : '';
+    $onIndex = $current === 'index.php';
     $adminNav = [
-        ['index.php', 'My page', 'link', $current === 'index.php' && $currentAction !== 'stats'],
-        ['index.php?action=stats' . (isset($page['id']) ? '&id=' . (int) $page['id'] : ''), 'Stats', 'chart', $current === 'index.php' && $currentAction === 'stats'],
+        ['index.php?action=links' . $navQ, 'My links', 'link', $onIndex && in_array($currentAction, ['links', 'item', 'list', ''], true)],
+        ['index.php?action=page' . $navQ, 'Page settings', 'brush', $onIndex && $currentAction === 'page'],
+        ['index.php?action=stats' . $navQ, 'Stats', 'chart', $onIndex && $currentAction === 'stats'],
         ['settings.php', 'Account', 'user', $current === 'settings.php'],
     ];
 }
@@ -33,6 +43,7 @@ function admin_nav_icon($name)
         'users' => '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/>',
         'gear' => '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
         'chart' => '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
+        'brush' => '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
         'user' => '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
         'out' => '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>',
         'ext' => '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14L21 3"/>',

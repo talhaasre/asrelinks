@@ -155,7 +155,8 @@ if ($viewId) {
                                 <td class="num"><?php echo number_format((int) $p['views_30']); ?></td>
                                 <td class="num"><?php echo number_format((int) $p['clicks_30']); ?></td>
                                 <td class="num" style="white-space:nowrap;">
-                                    <a href="index.php?action=page&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Edit</a>
+                                    <a href="index.php?action=links&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Links</a>
+                                    <a href="index.php?action=page&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Settings</a>
                                     <a href="index.php?action=stats&id=<?php echo (int) $p['id']; ?>" class="btn btn-outline-sm">Stats</a>
                                 </td>
                             </tr>

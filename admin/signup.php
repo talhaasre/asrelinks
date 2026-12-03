@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([$userId]);
                 login_user($stmt->fetch());
                 flash('Welcome! Your page is ready. Add your first links below.');
-                redirect('index.php?action=page&id=' . $pageId);
+                redirect('index.php?action=links&id=' . $pageId);
             }
         }
     }
